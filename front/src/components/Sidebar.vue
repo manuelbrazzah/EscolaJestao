@@ -6,6 +6,8 @@ const menuItems = [
     { nome: 'Matrículas', icone: '📋', rota: '/matriculas' },
     { nome: 'Turmas', icone: '🏫', rota: '/turmas' },
     { nome: 'Professores', icone: '👨‍🏫', rota: '/professores' },
+    { nome: 'Cursos', icone: '🎓', rota: '/cursos' },
+    { nome: 'Preçário', icone: '💵', rota: '/precario' },
     { nome: 'Disciplinas', icone: '📚', rota: '/disciplinas' },
     { nome: 'Pagamentos', icone: '💰', rota: '/pagamentos' }
 ];

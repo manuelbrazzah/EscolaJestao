@@ -13,6 +13,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/alunos")
 @CrossOrigin(origins = "http://localhost:5173")
+
 public class AlunoController {
 
     private final AlunoService alunoService;

@@ -2,7 +2,11 @@
 import { createRouter, createWebHistory } from 'vue-router';
 
 import Dashboard from '../views/Dashboard.vue';
-import Alunos from '../views/Alunos.vue';
+import Alunos from '../views/alunos.vue';
+import Professores from '../views/professores.vue';
+import Cursos from '../views/curso.vue';
+import Precario from '../views/precario.vue';
+import Matriculas from '../views/matricula.vue';
 
 const routes = [
     {
@@ -38,9 +42,33 @@ const routes = [
     {
         path: '/professores',
         name: 'Professores',
-        component: Dashboard,
+        component: Professores,
         meta: { titulo: 'Professores', descricao: 'Gestão de professores' }
     },
+    {
+        path: '/cursos',
+        name: 'Cursos',
+        component: Cursos,
+        meta: {
+            titulo: 'Gestão de Cursos',
+            descricao: 'Registo e gestão dos cursos do II Ciclo'
+        }
+    },
+
+    {
+    path: '/precario',
+    name: 'Precario',
+    component: Precario,
+    meta: {
+        title: 'Gestão de Preçário',
+        description: 'Configuração dos preços de matrícula e confirmação'
+    }
+},
+  {
+    path: '/matriculas',
+    name: 'Matriculas',
+    component: Matriculas
+ },
     {
         path: '/disciplinas',
         name: 'Disciplinas',
@@ -58,7 +86,8 @@ const routes = [
         name: 'Definicoes',
         component: Dashboard,
         meta: { titulo: 'Definições', descricao: 'Configurações do sistema' }
-    }
+    },
+  
 ];
 
 const router = createRouter({

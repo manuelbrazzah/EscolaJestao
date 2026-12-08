@@ -3,6 +3,7 @@ package Jasmy.services;
 
 import Jasmy.model.aluno;
 import Jasmy.repositories.AlunoRepository;
+import Jasmy.ValidacaoAcademica;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -18,6 +19,12 @@ public class AlunoService {
 
     // Registar aluno
     public aluno salvar(aluno aluno) {
+
+        ValidacaoAcademica.validar(
+            aluno.getNivelEnsino(),
+            aluno.getClasse()
+        );
+
         return alunoRepository.save(aluno);
     }
 
@@ -33,6 +40,11 @@ public class AlunoService {
                 .orElseThrow(() ->
                     new RuntimeException("Aluno não encontrado!")
                 );
+
+        ValidacaoAcademica.validar(
+            dadosAluno.getNivelEnsino(),
+            dadosAluno.getClasse()
+        );
 
         alunoExistente.setNomeCompleto(dadosAluno.getNomeCompleto());
         alunoExistente.setNumeroProcesso(dadosAluno.getNumeroProcesso());

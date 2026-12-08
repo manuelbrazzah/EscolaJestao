@@ -1,33 +1,63 @@
 
 <script setup>
+import { ref, computed, onMounted } from 'vue';
 import api from '../services/api';
-import { ref, computed,onMounted } from 'vue';
-
 import Notificacao from '../components/Notificacao.vue';
 
-//Niveis escolar
+// ========================================
+// NIVEIS E CLASSES OFICIAIS
+// ========================================
 
+const classesPorNivel = {
+    'Primário': [
+        '1ª Classe',
+        '2ª Classe',
+        '3ª Classe',
+        '4ª Classe',
+        '5ª Classe',
+        '6ª Classe'
+    ],
+
+    'I Ciclo': [
+        '7ª Classe',
+        '8ª Classe',
+        '9ª Classe'
+    ],
+
+    'II Ciclo': [
+        '10ª Classe',
+        '11ª Classe',
+        '12ª Classe',
+        '13ª Classe'
+    ]
+};
+
+// ========================================
+// ESTADOS
+// ========================================
+
+const alunos = ref([]);
+const pesquisa = ref('');
+
+const mostrarFormulario = ref(false);
+const mostrarFicha = ref(false);
+
+const alunoSelecionado = ref(null);
+const alunoEmEdicao = ref(null);
+
+const idAlunoEmEdicao = ref(null);
+const idAlunoEliminar = ref(null);
+
+const notificacao = ref(null);
+
+// Filtros
 const nivelSelecionado = ref('Todos');
 const classeSelecionada = ref('Todas');
 const turmaSelecionada = ref('Todas');
 
-
-const mostrarFormulario = ref(false);
-const pesquisa = ref('');
-
-const alunos = ref([]);
-//Ficha do aluno
-const mostrarFicha = ref(false);
-const alunoSelecionado = ref(null);
-
-// Edição de alunos
-const alunoEmEdicao = ref(null);
-const idAlunoEmEdicao = ref(null);
-
-// Confirmação de eliminação
-const idAlunoEliminar = ref(null);
- // Notificacao
-const notificacao = ref(null);
+// ========================================
+// NOVO ALUNO
+// ========================================
 
 const novoAluno = ref({
     nomeCompleto: '',
@@ -42,9 +72,38 @@ const novoAluno = ref({
     turma: ''
 });
 
+// ========================================
+// CLASSES DISPONIVEIS NOS FORMULARIOS
+// ========================================
 
+const classesNovoAluno = computed(() => {
+    return classesPorNivel[novoAluno.value.nivelEnsino] || [];
+});
 
-// Alunos do nível selecionado
+const classesAlunoEdicao = computed(() => {
+    if (!alunoEmEdicao.value) return [];
+
+    return classesPorNivel[alunoEmEdicao.value.nivelEnsino] || [];
+});
+
+// ========================================
+// ALTERAR NIVEL DE ENSINO
+// ========================================
+
+function alterarNivelNovoAluno() {
+    novoAluno.value.classe = '';
+}
+
+function alterarNivelEdicao() {
+    if (alunoEmEdicao.value) {
+        alunoEmEdicao.value.classe = '';
+    }
+}
+
+// ========================================
+// ALUNOS DO NIVEL SELECIONADO
+// ========================================
+
 const alunosDoNivel = computed(() => {
     return alunos.value.filter(aluno =>
         nivelSelecionado.value === 'Todos' ||
@@ -52,7 +111,10 @@ const alunosDoNivel = computed(() => {
     );
 });
 
-// Classes disponíveis
+// ========================================
+// CLASSES DISPONIVEIS NOS FILTROS
+// ========================================
+
 const classesDisponiveis = computed(() => {
     const classes = [...new Set(
         alunosDoNivel.value
@@ -65,7 +127,10 @@ const classesDisponiveis = computed(() => {
     );
 });
 
-// Turmas disponíveis na classe selecionada
+// ========================================
+// TURMAS DISPONIVEIS
+// ========================================
+
 const turmasDisponiveis = computed(() => {
     const alunosDaClasse = alunosDoNivel.value.filter(aluno =>
         classeSelecionada.value === 'Todas' ||
@@ -79,44 +144,11 @@ const turmasDisponiveis = computed(() => {
     )].sort();
 });
 
+// ========================================
+// ALUNOS FILTRADOS
+// ========================================
 
-
-// Ficha do aluno
-
-function visualizarAluno(aluno) {
-    alunoSelecionado.value = aluno;
-    mostrarFicha.value = true;
-}
-
-function fecharFicha() {
-    mostrarFicha.value = false;
-    alunoSelecionado.value = null;
-}
-
-// imprimir ficha
-
-function imprimirFicha() {
-    window.print();
-}
-
-// Selecionar nível
-function selecionarNivel(nivel) {
-    nivelSelecionado.value = nivel;
-    classeSelecionada.value = 'Todas';
-    turmaSelecionada.value = 'Todas';
-}
-
-// Selecionar classe
-function selecionarClasse(classe) {
-    classeSelecionada.value = classe;
-    turmaSelecionada.value = 'Todas';
-}
-
-
-// Pesquisar alunos
 const alunosFiltrados = computed(() => {
-    const termo = pesquisa.value.toLowerCase();
-
     return alunos.value.filter(aluno => {
 
         const correspondeNivel =
@@ -131,65 +163,101 @@ const alunosFiltrados = computed(() => {
             turmaSelecionada.value === 'Todas' ||
             aluno.turma === turmaSelecionada.value;
 
+        const termo = pesquisa.value.toLowerCase();
+
         const correspondePesquisa =
             (aluno.nomeCompleto || '').toLowerCase().includes(termo) ||
             (aluno.numeroProcesso || '').toLowerCase().includes(termo);
 
         return correspondeNivel &&
-               correspondeClasse &&
-               correspondeTurma &&
-               correspondePesquisa;
+            correspondeClasse &&
+            correspondeTurma &&
+            correspondePesquisa;
     });
 });
 
-// Abrir formulário
+// ========================================
+// SELECIONAR CLASSE
+// ========================================
+
+function selecionarClasse(classe) {
+    classeSelecionada.value = classe;
+    turmaSelecionada.value = 'Todas';
+}
+
+
+function selecionarNivel(nivel) {
+    nivelSelecionado.value = nivel;
+    classeSelecionada.value = 'Todas';
+    turmaSelecionada.value = 'Todas';
+}
+
+// ========================================
+// LISTAR ALUNOS
+// ========================================
+
+async function listarAlunos() {
+    try {
+        const resposta = await api.get('/alunos');
+        alunos.value = resposta.data;
+    } catch (error) {
+        console.error('Erro ao listar alunos:', error);
+        notificacao.value?.notificar(
+            'Não foi possível carregar os alunos.',
+            'erro'
+        );
+    }
+}
+
+// ========================================
+// ABRIR FORMULARIO
+// ========================================
+
 function abrirFormulario() {
+    novoAluno.value = {
+        nomeCompleto: '',
+        numeroProcesso: '',
+        dataNascimento: '',
+        sexo: '',
+        contacto: '',
+        nomeEncarregado: '',
+        contactoEncarregado: '',
+        nivelEnsino: '',
+        classe: '',
+        turma: ''
+    };
+
     mostrarFormulario.value = true;
 }
 
-// Fechar formulário
+// ========================================
+// FECHAR FORMULARIO
+// ========================================
+
 function fecharFormulario() {
     mostrarFormulario.value = false;
 }
 
-// Guardar aluno temporariamente
+// ========================================
+// GUARDAR ALUNO
+// ========================================
 
 async function guardarAluno() {
-
-    // Validar campos obrigatórios
-    if (
-        !novoAluno.value.nomeCompleto ||
-        !novoAluno.value.numeroProcesso ||
-        !novoAluno.value.nivelEnsino ||
-        !novoAluno.value.classe ||
-        !novoAluno.value.turma
-    ) {
-        notificacao.value.notificar(
-            'Preencha todos os campos obrigatórios!',
-            'erro'
-        );
-
-        return;
-    }
-
     try {
-
-        // Enviar os dados para o Spring Boot
-        const resposta = await api.post('/alunos', {
+        const dadosAluno = {
             ...novoAluno.value,
             anoLectivo: 2026
-        });
+        };
 
-        // Adicionar o aluno à lista
-        alunos.value.push(resposta.data);
+        await api.post('/alunos', dadosAluno);
 
-        // Mostrar mensagem de sucesso
-        notificacao.value.notificar(
+        await listarAlunos();
+
+        notificacao.value?.notificar(
             'Aluno registado com sucesso!',
             'sucesso'
         );
 
-        // Limpar os campos
         novoAluno.value = {
             nomeCompleto: '',
             numeroProcesso: '',
@@ -203,255 +271,261 @@ async function guardarAluno() {
             turma: ''
         };
 
-        
+    } catch (error) {
+        console.error('Erro ao guardar aluno:', error);
 
-    } catch (erro) {
+        const mensagem = error.response?.data?.message ||
+            'Não foi possível registar o aluno.';
 
-        console.error('Erro ao registar aluno:', erro);
-
-        notificacao.value.notificar(
-            'Não foi possível registar o aluno. Verifique os dados!',
-            'erro'
-        );
+        notificacao.value?.notificar(mensagem, 'erro');
     }
 }
 
-// Listar alunos
+// ========================================
+// EDITAR ALUNO
+// ========================================
 
-async function listarAlunos() {
-    try {
-        const resposta = await api.get('/alunos');
-
-        alunos.value = resposta.data;
-
-    } catch (erro) {
-        console.error('Erro ao carregar alunos:', erro);
-
-        notificacao.value.notificar(
-            'Não foi possível carregar os alunos!',
-            'erro'
-        );
-    }
-}
-
-onMounted(() => {
-    listarAlunos();
-});
-
-
-//Editar aluno 
-
-// Abrir edição
 function editarAluno(aluno) {
+    alunoEmEdicao.value = { ...aluno };
     idAlunoEmEdicao.value = aluno.id;
-
-    alunoEmEdicao.value = {
-        ...aluno
-    };
+    idAlunoEliminar.value = null;
 }
 
-// Cancelar edição
+// ========================================
+// GUARDAR EDICAO
+// ========================================
+
+async function guardarEdicao() {
+    try {
+        await api.put(
+            `/alunos/${idAlunoEmEdicao.value}`,
+            alunoEmEdicao.value
+        );
+
+        await listarAlunos();
+
+        cancelarEdicao();
+
+        notificacao.value?.notificar(
+            'Dados do aluno actualizados com sucesso!',
+            'sucesso'
+        );
+
+    } catch (error) {
+        console.error('Erro ao actualizar aluno:', error);
+
+        const mensagem = error.response?.data?.message ||
+            'Não foi possível actualizar o aluno.';
+
+        notificacao.value?.notificar(mensagem, 'erro');
+    }
+}
+
+// ========================================
+// CANCELAR EDICAO
+// ========================================
+
 function cancelarEdicao() {
     alunoEmEdicao.value = null;
     idAlunoEmEdicao.value = null;
 }
 
-// Guardar alterações
-async function guardarEdicao() {
-    try {
-        const resposta = await api.put(
-            `/alunos/${idAlunoEmEdicao.value}`,
-            alunoEmEdicao.value
-        );
+// ========================================
+// CONFIRMAR ELIMINACAO
+// ========================================
 
-        const index = alunos.value.findIndex(
-            aluno => aluno.id === idAlunoEmEdicao.value
-        );
-
-        if (index !== -1) {
-            alunos.value[index] = resposta.data;
-        }
-
-        cancelarEdicao();
-
-        notificacao.value.notificar(
-            'Dados do aluno atualizados com sucesso!',
-            'sucesso'
-        );
-
-    } catch (erro) {
-        console.error('Erro ao atualizar aluno:', erro);
-
-        notificacao.value.notificar(
-            'Não foi possível atualizar o aluno!',
-            'erro'
-        );
-    }
-}
-
-// Preparar eliminação
 function confirmarEliminacao(id) {
     idAlunoEliminar.value = id;
+    idAlunoEmEdicao.value = null;
 }
 
-// Cancelar eliminação
+// ========================================
+// CANCELAR ELIMINACAO
+// ========================================
+
 function cancelarEliminacao() {
     idAlunoEliminar.value = null;
 }
 
-// Eliminar aluno
+// ========================================
+// ELIMINAR ALUNO
+// ========================================
+
 async function eliminarAluno(id) {
     try {
         await api.delete(`/alunos/${id}`);
 
-        alunos.value = alunos.value.filter(
-            aluno => aluno.id !== id
-        );
+        await listarAlunos();
 
-        idAlunoEliminar.value = null;
+        cancelarEliminacao();
 
-        notificacao.value.notificar(
+        notificacao.value?.notificar(
             'Aluno eliminado com sucesso!',
             'sucesso'
         );
 
-    } catch (erro) {
-        console.error('Erro ao eliminar aluno:', erro);
+    } catch (error) {
+        console.error('Erro ao eliminar aluno:', error);
 
-        notificacao.value.notificar(
-            'Não foi possível eliminar o aluno!',
+        notificacao.value?.notificar(
+            'Não foi possível eliminar o aluno.',
             'erro'
         );
     }
 }
+
+// ========================================
+// VISUALIZAR FICHA DO ALUNO
+// ========================================
+
+function visualizarAluno(aluno) {
+    alunoSelecionado.value = { ...aluno };
+    mostrarFicha.value = true;
+}
+
+// ========================================
+// FECHAR FICHA
+// ========================================
+
+function fecharFicha() {
+    mostrarFicha.value = false;
+    alunoSelecionado.value = null;
+}
+
+// ========================================
+// IMPRIMIR FICHA
+// ========================================
+
+function imprimirFicha() {
+    window.print();
+}
+
+// ========================================
+// CARREGAR DADOS AO ABRIR A PAGINA
+// ========================================
+
+onMounted(() => {
+    listarAlunos();
+});
 </script>
 
 <template>
+    <!-- FICHA INDIVIDUAL DO ALUNO -->
+    <div
+        v-if="mostrarFicha && alunoSelecionado"
+        class="modal-fundo"
+        @click.self="fecharFicha"
+    >
+        <div class="modal-ficha">
+            <div class="cabecalho-ficha">
+                <div>
+                    <h2>Ficha do Aluno</h2>
+                    <p>Informações completas do estudante</p>
+                </div>
 
-  <!-- FICHA INDIVIDUAL DO ALUNO -->
-<div
-    v-if="mostrarFicha && alunoSelecionado"
-    class="modal-fundo"
-    @click.self="fecharFicha"
->
-    <div class="modal-ficha">
-
-        <div class="cabecalho-ficha">
-            <div>
-                <h2>Ficha do Aluno</h2>
-                <p>Informações completas do estudante</p>
+                <button class="btn-fechar" @click="fecharFicha">×</button>
             </div>
 
-            <button class="btn-fechar" @click="fecharFicha">
-                ×
-            </button>
-        </div>
+            <div class="perfil-aluno">
+                <div class="avatar-aluno">
+                    {{ alunoSelecionado.nomeCompleto.charAt(0).toUpperCase() }}
+                </div>
 
-        <div class="perfil-aluno">
-            <div class="avatar-aluno">
-                {{ alunoSelecionado.nomeCompleto.charAt(0).toUpperCase() }}
+                <div>
+                    <h3>{{ alunoSelecionado.nomeCompleto }}</h3>
+                    <span>{{ alunoSelecionado.numeroProcesso }}</span>
+                </div>
             </div>
 
-            <div>
-                <h3>{{ alunoSelecionado.nomeCompleto }}</h3>
-                <span>{{ alunoSelecionado.numeroProcesso }}</span>
-            </div>
-        </div>
+            <div class="conteudo-ficha">
+                <div class="grupo-ficha">
+                    <h4>Dados pessoais</h4>
 
-        <div class="conteudo-ficha">
+                    <div class="dados-ficha">
+                        <div>
+                            <label>Nome completo</label>
+                            <strong>{{ alunoSelecionado.nomeCompleto }}</strong>
+                        </div>
 
-            <div class="grupo-ficha">
-                <h4>Dados pessoais</h4>
+                        <div>
+                            <label>Data de nascimento</label>
+                            <strong>{{ alunoSelecionado.dataNascimento || 'Não informado' }}</strong>
+                        </div>
 
-                <div class="dados-ficha">
-                    <div>
-                        <label>Nome completo</label>
-                        <strong>{{ alunoSelecionado.nomeCompleto }}</strong>
+                        <div>
+                            <label>Sexo</label>
+                            <strong>{{ alunoSelecionado.sexo || 'Não informado' }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Contacto</label>
+                            <strong>{{ alunoSelecionado.contacto || 'Não informado' }}</strong>
+                        </div>
                     </div>
+                </div>
 
-                    <div>
-                        <label>Data de nascimento</label>
-                        <strong>{{ alunoSelecionado.dataNascimento || 'Não informado' }}</strong>
+                <div class="grupo-ficha">
+                    <h4>Informações escolares</h4>
+
+                    <div class="dados-ficha">
+                        <div>
+                            <label>Número de processo</label>
+                            <strong>{{ alunoSelecionado.numeroProcesso }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Nível de ensino</label>
+                            <strong>{{ alunoSelecionado.nivelEnsino }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Classe</label>
+                            <strong>{{ alunoSelecionado.classe }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Turma</label>
+                            <strong>{{ alunoSelecionado.turma }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Ano lectivo</label>
+                            <strong>{{ alunoSelecionado.anoLectivo || 'Não informado' }}</strong>
+                        </div>
                     </div>
+                </div>
 
-                    <div>
-                        <label>Sexo</label>
-                        <strong>{{ alunoSelecionado.sexo || 'Não informado' }}</strong>
-                    </div>
+                <div class="grupo-ficha">
+                    <h4>Dados do encarregado de educação</h4>
 
-                    <div>
-                        <label>Contacto</label>
-                        <strong>{{ alunoSelecionado.contacto || 'Não informado' }}</strong>
+                    <div class="dados-ficha">
+                        <div>
+                            <label>Nome do encarregado</label>
+                            <strong>{{ alunoSelecionado.nomeEncarregado || 'Não informado' }}</strong>
+                        </div>
+
+                        <div>
+                            <label>Contacto do encarregado</label>
+                            <strong>{{ alunoSelecionado.contactoEncarregado || 'Não informado' }}</strong>
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <div class="grupo-ficha">
-                <h4>Informações escolares</h4>
+            <div class="rodape-ficha">
+                <button class="btn-imprimir" @click="imprimirFicha">
+                    🖨 Imprimir ficha
+                </button>
 
-                <div class="dados-ficha">
-                    <div>
-                        <label>Número de processo</label>
-                        <strong>{{ alunoSelecionado.numeroProcesso }}</strong>
-                    </div>
-
-                    <div>
-                        <label>Nível de ensino</label>
-                        <strong>{{ alunoSelecionado.nivelEnsino }}</strong>
-                    </div>
-
-                    <div>
-                        <label>Classe</label>
-                        <strong>{{ alunoSelecionado.classe }}</strong>
-                    </div>
-
-                    <div>
-                        <label>Turma</label>
-                        <strong>{{ alunoSelecionado.turma }}</strong>
-                    </div>
-
-                    <div>
-                        <label>Ano lectivo</label>
-                        <strong>{{ alunoSelecionado.anoLectivo || 'Não informado' }}</strong>
-                    </div>
-                </div>
+                <button class="btn-fechar-ficha" @click="fecharFicha">
+                    Fechar
+                </button>
             </div>
-
-
-            <div class="grupo-ficha">
-                <h4>Dados do encarregado de educação</h4>
-
-                <div class="dados-ficha">
-                    <div>
-                        <label>Nome do encarregado</label>
-                        <strong>{{ alunoSelecionado.nomeEncarregado || 'Não informado' }}</strong>
-                    </div>
-
-                    <div>
-                        <label>Contacto do encarregado</label>
-                        <strong>{{ alunoSelecionado.contactoEncarregado || 'Não informado' }}</strong>
-                    </div>
-                </div>
-            </div>
-
         </div>
-
-      <div class="rodape-ficha">
-    <button class="btn-imprimir" @click="imprimirFicha">
-        🖨 Imprimir ficha
-    </button>
-
-    <button class="btn-fechar-ficha" @click="fecharFicha">
-        Fechar
-    </button>
-  </div>
     </div>
-</div>
-
-
 
     <section class="pagina">
-           <Notificacao ref="notificacao" />
+        <Notificacao ref="notificacao" />
 
         <div class="cabecalho">
             <div>
@@ -465,143 +539,133 @@ async function eliminarAluno(id) {
         </div>
 
         <div class="painel">
+            <!-- FILTROS POR NIVEL -->
+            <div class="filtros-nivel">
+                <button
+                    :class="{ ativo: nivelSelecionado === 'Todos' }"
+                    @click="selecionarNivel('Todos')"
+                >
+                    Todos os alunos
+                    <span>{{ alunos.length }}</span>
+                </button>
 
+                <button
+                    :class="{ ativo: nivelSelecionado === 'Primário' }"
+                    @click="selecionarNivel('Primário')"
+                >
+                    Primário
+                    <span>
+                        {{ alunos.filter(a => a.nivelEnsino === 'Primário').length }}
+                    </span>
+                </button>
 
-            <!-- Filtros por nível de ensino -->
-<div class="filtros-nivel">
+                <button
+                    :class="{ ativo: nivelSelecionado === 'I Ciclo' }"
+                    @click="selecionarNivel('I Ciclo')"
+                >
+                    I Ciclo
+                    <span>
+                        {{ alunos.filter(a => a.nivelEnsino === 'I Ciclo').length }}
+                    </span>
+                </button>
 
-    <button
-        :class="{ ativo: nivelSelecionado === 'Todos' }"
-        @click="nivelSelecionado = 'Todos'"
-    >
-        Todos os alunos
-        <span>{{ alunos.length }}</span>
-    </button>
-
-    <button
-        :class="{ ativo: nivelSelecionado === 'Primário' }"
-        @click="nivelSelecionado = 'Primário'"
-    >
-        Primário
-        <span>
-            {{ alunos.filter(a => a.nivelEnsino === 'Primário').length }}
-        </span>
-    </button>
-
-    <button
-        :class="{ ativo: nivelSelecionado === 'I Ciclo' }"
-        @click="nivelSelecionado = 'I Ciclo'"
-    >
-        I Ciclo
-        <span>
-            {{ alunos.filter(a => a.nivelEnsino === 'I Ciclo').length }}
-        </span>
-    </button>
-
-    <button
-        :class="{ ativo: nivelSelecionado === 'II Ciclo' }"
-        @click="nivelSelecionado = 'II Ciclo'"
-    >
-        II Ciclo
-        <span>
-            {{ alunos.filter(a => a.nivelEnsino === 'II Ciclo').length }}
-        </span>
-    </button>
-
-</div>
-
- 
-<!-- Organização por classes -->
-<div
-    v-if="nivelSelecionado !== 'Todos'"
-    class="area-classes"
->
-    <div class="titulo-organizacao">
-        <div>
-            <h3>Classes do {{ nivelSelecionado }}</h3>
-            <p>Seleciona uma classe para consultar os respetivos alunos.</p>
-        </div>
-
-        <span class="total-classes">
-            {{ classesDisponiveis.length }} classes
-        </span>
-    </div>
-
-    <div class="cartoes-classes">
-
-        <button
-            class="cartao-classe cartao-todas"
-            :class="{ selecionado: classeSelecionada === 'Todas' }"
-            @click="selecionarClasse('Todas')"
-        >
-            <div class="icone-classe">
-                <icon name="layers" size="xl"/>
+                <button
+                    :class="{ ativo: nivelSelecionado === 'II Ciclo' }"
+                    @click="selecionarNivel('II Ciclo')"
+                >
+                    II Ciclo
+                    <span>
+                        {{ alunos.filter(a => a.nivelEnsino === 'II Ciclo').length }}
+                    </span>
+                </button>
             </div>
 
-            <div class="info-classe">
-                <strong>Todas as classes</strong>
-                <span>{{ alunosDoNivel.length }} alunos</span>
-            </div>
-        </button>
-
-        <button
-            v-for="classe in classesDisponiveis"
-            :key="classe"
-            class="cartao-classe"
-            :class="{ selecionado: classeSelecionada === classe }"
-            @click="selecionarClasse(classe)"
-        >
-            <div class="icone-classe">
-                <icon name="book-open" size="xl"/>
-            </div>
-
-            <div class="info-classe">
-                <strong>{{ classe }}</strong>
-
-                <span>
-                    {{ alunosDoNivel.filter(a => a.classe === classe).length }}
-                    alunos
-                </span>
-            </div>
-
-            <icon name="chevron-right" class="seta-classe"/>
-        </button>
-
-    </div>
-
-    <!-- Turmas -->
-    <div
-        v-if="classeSelecionada !== 'Todas' && turmasDisponiveis.length"
-        class="area-turmas"
-    >
-        <div class="titulo-turmas">
-            <h4>Turmas da {{ classeSelecionada }}</h4>
-            <span>Escolhe uma turma</span>
-        </div>
-
-        <div class="botoes-turmas">
-
-            <button
-                :class="{ ativo: turmaSelecionada === 'Todas' }"
-                @click="turmaSelecionada = 'Todas'"
+            <!-- ORGANIZACAO POR CLASSES -->
+            <div
+                v-if="nivelSelecionado !== 'Todos'"
+                class="area-classes"
             >
-                Todas
-            </button>
+                <div class="titulo-organizacao">
+                    <div>
+                        <h3>Classes do {{ nivelSelecionado }}</h3>
+                        <p>Seleciona uma classe para consultar os respetivos alunos.</p>
+                    </div>
 
-            <button
-                v-for="turma in turmasDisponiveis"
-                :key="turma"
-                :class="{ ativo: turmaSelecionada === turma }"
-                @click="turmaSelecionada = turma"
-            >
-                Turma {{ turma }}
-            </button>
+                    <span class="total-classes">
+                        {{ classesDisponiveis.length }} classes
+                    </span>
+                </div>
 
-        </div>
-    </div>
-</div>
+                <div class="cartoes-classes">
+                    <button
+                        class="cartao-classe cartao-todas"
+                        :class="{ selecionado: classeSelecionada === 'Todas' }"
+                        @click="selecionarClasse('Todas')"
+                    >
+                        <div class="icone-classe">
+                            <icon name="layers" size="xl" />
+                        </div>
 
+                        <div class="info-classe">
+                            <strong>Todas as classes</strong>
+                            <span>{{ alunosDoNivel.length }} alunos</span>
+                        </div>
+                    </button>
 
+                    <button
+                        v-for="classe in classesDisponiveis"
+                        :key="classe"
+                        class="cartao-classe"
+                        :class="{ selecionado: classeSelecionada === classe }"
+                        @click="selecionarClasse(classe)"
+                    >
+                        <div class="icone-classe">
+                            <icon name="book-open" size="xl" />
+                        </div>
+
+                        <div class="info-classe">
+                            <strong>{{ classe }}</strong>
+                            <span>
+                                {{ alunosDoNivel.filter(a => a.classe === classe).length }}
+                                alunos
+                            </span>
+                        </div>
+
+                        <icon name="chevron-right" class="seta-classe" />
+                    </button>
+                </div>
+
+                <!-- TURMAS -->
+                <div
+                    v-if="classeSelecionada !== 'Todas' && turmasDisponiveis.length"
+                    class="area-turmas"
+                >
+                    <div class="titulo-turmas">
+                        <h4>Turmas da {{ classeSelecionada }}</h4>
+                        <span>Escolhe uma turma</span>
+                    </div>
+
+                    <div class="botoes-turmas">
+                        <button
+                            :class="{ ativo: turmaSelecionada === 'Todas' }"
+                            @click="turmaSelecionada = 'Todas'"
+                        >
+                            Todas
+                        </button>
+
+                        <button
+                            v-for="turma in turmasDisponiveis"
+                            :key="turma"
+                            :class="{ ativo: turmaSelecionada === turma }"
+                            @click="turmaSelecionada = turma"
+                        >
+                            Turma {{ turma }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PESQUISA -->
             <div class="barra-pesquisa">
                 <input
                     v-model="pesquisa"
@@ -610,272 +674,277 @@ async function eliminarAluno(id) {
                 />
             </div>
 
+            <!-- TABELA -->
             <div class="tabela-container">
+                <table class="tabela-alunos">
+                    <thead>
+                        <tr>
+                            <th>Nº</th>
+                            <th>Nome completo</th>
+                            <th>Nº Processo</th>
+                            <th>Nível</th>
+                            <th>Classe</th>
+                            <th>Turma</th>
+                            <th>Ações</th>
+                        </tr>
+                    </thead>
 
-
-
-
-               
-
-<div class="tabela-container">
-    <table class="tabela-alunos">
-
-        <!-- Mantém aqui o teu thead original -->
-
-        <!-- Mantém aqui o teu tbody original -->
-
-
-        <thead>
-        <tr>
-            <th>Nº</th>
-            <th>Nome completo</th>
-            <th>Nº Processo</th>
-            <th>Nível</th>
-            <th>Classe</th>
-            <th>Turma</th>
-            <th>Ações</th>
-        </tr>
-    </thead>
-
-    <tbody>
-        <template
-            v-for="(aluno, index) in alunosFiltrados"
-            :key="aluno.id"
-        >
-            <!-- Linha principal do aluno -->
-            <tr>
-                <td>{{ index + 1 }}</td>
-                <td>{{ aluno.nomeCompleto }}</td>
-                <td>{{ aluno.numeroProcesso }}</td>
-                <td>{{ aluno.nivelEnsino }}</td>
-                <td>{{ aluno.classe }}</td>
-                <td>{{ aluno.turma }}</td>
-
-                <td>
-                    <div class="acoes-aluno">
-
-                    <button
-                        class="btn-visualizar"
-                        @click="visualizarAluno(aluno)"
-                    >
-                        <span>👁</span>
-                        Visualizar
-                    </button>
-                        <button
-                            class="btn-editar"
-                            @click="editarAluno(aluno)"
+                    <tbody>
+                        <template
+                            v-for="(aluno, index) in alunosFiltrados"
+                            :key="aluno.id"
                         >
-                            ✎
-                            Editar
-                        </button>
+                            <!-- LINHA DO ALUNO -->
+                            <tr>
+                                <td>{{ index + 1 }}</td>
+                                <td>{{ aluno.nomeCompleto }}</td>
+                                <td>{{ aluno.numeroProcesso }}</td>
+                                <td>{{ aluno.nivelEnsino }}</td>
+                                <td>{{ aluno.classe }}</td>
+                                <td>{{ aluno.turma }}</td>
 
-                        <button
-                            class="btn-eliminar"
-                            @click="confirmarEliminacao(aluno.id)"
-                        >
-                            🗑
-                            Eliminar
-                        </button>
-                    </div>
-                </td>
-            </tr>
+                                <td>
+                                    <div class="acoes-aluno">
+                                        <button
+                                            class="btn-visualizar"
+                                            @click="visualizarAluno(aluno)"
+                                        >
+                                            <span>👁</span>
+                                            Visualizar
+                                        </button>
 
-            <!-- Área de edição -->
-            <tr v-if="idAlunoEmEdicao === aluno.id">
-                <td colspan="7">
-                    <div class="area-edicao">
-                        <div class="edicao-cabecalho">
-                            <div>
-                                <h3>Editar aluno</h3>
-                                <p>Altera os dados do aluno abaixo.</p>
-                            </div>
+                                        <button
+                                            class="btn-editar"
+                                            @click="editarAluno(aluno)"
+                                        >
+                                            ✎ Editar
+                                        </button>
 
-                            <span class="estado-edicao">
-                                A editar
-                            </span>
-                        </div>
+                                        <button
+                                            class="btn-eliminar"
+                                            @click="confirmarEliminacao(aluno.id)"
+                                        >
+                                            🗑 Eliminar
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
 
-                        <form @submit.prevent="guardarEdicao">
+                            <!-- AREA DE EDICAO -->
+                            <tr v-if="idAlunoEmEdicao === aluno.id">
+                                <td colspan="7">
+                                    <div class="area-edicao">
+                                        <div class="edicao-cabecalho">
+                                            <div>
+                                                <h3>Editar aluno</h3>
+                                                <p>Altera os dados do aluno abaixo.</p>
+                                            </div>
 
-                            <div class="form-grid">
-                                <div class="campo">
-                                    <label>Nome completo</label>
-                                    <input
-                                        v-model="alunoEmEdicao.nomeCompleto"
-                                        required
-                                    />
-                                </div>
+                                            <span class="estado-edicao">
+                                                A editar
+                                            </span>
+                                        </div>
 
-                                <div class="campo">
-                                    <label>Número de processo</label>
-                                    <input
-                                        v-model="alunoEmEdicao.numeroProcesso"
-                                        required
-                                    />
-                                </div>
+                                        <form @submit.prevent="guardarEdicao">
+                                            <div class="form-grid">
+                                                <div class="campo">
+                                                    <label>Nome completo</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.nomeCompleto"
+                                                        required
+                                                    />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Data de nascimento</label>
-                                    <input
-                                        v-model="alunoEmEdicao.dataNascimento"
-                                        type="date"
-                                    />
-                                </div>
+                                                <div class="campo">
+                                                    <label>Número de processo</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.numeroProcesso"
+                                                        required
+                                                    />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Sexo</label>
-                                    <select v-model="alunoEmEdicao.sexo">
-                                        <option value="">Seleccionar</option>
-                                        <option>Masculino</option>
-                                        <option>Feminino</option>
-                                    </select>
-                                </div>
+                                                <div class="campo">
+                                                    <label>Data de nascimento</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.dataNascimento"
+                                                        type="date"
+                                                    />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Contacto</label>
-                                    <input v-model="alunoEmEdicao.contacto" />
-                                </div>
+                                                <div class="campo">
+                                                    <label>Sexo</label>
+                                                    <select v-model="alunoEmEdicao.sexo">
+                                                        <option value="">Seleccionar</option>
+                                                        <option>Masculino</option>
+                                                        <option>Feminino</option>
+                                                    </select>
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Nome do encarregado</label>
-                                    <input
-                                        v-model="alunoEmEdicao.nomeEncarregado"
-                                    />
-                                </div>
+                                                <div class="campo">
+                                                    <label>Contacto</label>
+                                                    <input v-model="alunoEmEdicao.contacto" />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Contacto do encarregado</label>
-                                    <input
-                                        v-model="alunoEmEdicao.contactoEncarregado"
-                                    />
-                                </div>
+                                                <div class="campo">
+                                                    <label>Nome do encarregado</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.nomeEncarregado"
+                                                    />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Nível de ensino</label>
-                                    <select
-                                        v-model="alunoEmEdicao.nivelEnsino"
-                                        required
-                                    >
-                                        <option value="">Seleccionar</option>
-                                        <option>Primário</option>
-                                        <option>I Ciclo</option>
-                                        <option>II Ciclo</option>
-                                    </select>
-                                </div>
+                                                <div class="campo">
+                                                    <label>Contacto do encarregado</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.contactoEncarregado"
+                                                    />
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Classe</label>
-                                    <input v-model="alunoEmEdicao.classe" required />
-                                </div>
+                                                <div class="campo">
+                                                    <label>Nível de ensino</label>
+                                                    <select
+                                                        v-model="alunoEmEdicao.nivelEnsino"
+                                                        @change="alterarNivelEdicao"
+                                                        required
+                                                    >
+                                                        <option value="">Seleccionar</option>
+                                                        <option>Primário</option>
+                                                        <option>I Ciclo</option>
+                                                        <option>II Ciclo</option>
+                                                    </select>
+                                                </div>
 
-                                <div class="campo">
-                                    <label>Turma</label>
-                                    <input v-model="alunoEmEdicao.turma" required />
-                                </div>
-                            </div>
+                                                <div class="campo">
+                                                    <label>Classe</label>
+                                                    <select
+                                                        v-model="alunoEmEdicao.classe"
+                                                        required
+                                                        :disabled="!alunoEmEdicao.nivelEnsino"
+                                                    >
+                                                        <option value="">Seleccionar classe</option>
 
-                            <div class="acoes-edicao">
-                                <button
-                                    type="button"
-                                    class="btn-cancelar"
-                                    @click="cancelarEdicao"
-                                >
-                                    Cancelar
-                                </button>
+                                                        <option
+                                                            v-for="classe in classesAlunoEdicao"
+                                                            :key="classe"
+                                                            :value="classe"
+                                                        >
+                                                            {{ classe }}
+                                                        </option>
+                                                    </select>
+                                                </div>
 
-                                <button
-                                    type="submit"
-                                    class="btn-atualizar"
-                                >
-                                    Guardar alterações
-                                </button>
-                            </div>
+                                                <div class="campo">
+                                                    <label>Turma</label>
+                                                    <input
+                                                        v-model="alunoEmEdicao.turma"
+                                                        required
+                                                    />
+                                                </div>
+                                            </div>
 
-                        </form>
-                    </div>
-                </td>
-            </tr>
+                                            <div class="acoes-edicao">
+                                                <button
+                                                    type="button"
+                                                    class="btn-cancelar"
+                                                    @click="cancelarEdicao"
+                                                >
+                                                    Cancelar
+                                                </button>
 
-            <!-- Confirmação de eliminação -->
-            <tr v-if="idAlunoEliminar === aluno.id">
-                <td colspan="7">
-                    <div class="confirmacao-eliminar">
-                        <div>
-                            <strong>Eliminar este aluno?</strong>
-                            <p>
-                                Esta ação não poderá ser desfeita.
-                            </p>
-                        </div>
+                                                <button
+                                                    type="submit"
+                                                    class="btn-atualizar"
+                                                >
+                                                    Guardar alterações
+                                                </button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
 
-                        <div class="acoes-confirmacao">
-                            <button
-                                class="btn-cancelar"
-                                @click="cancelarEliminacao"
-                            >
-                                Cancelar
-                            </button>
+                            <!-- CONFIRMACAO DE ELIMINACAO -->
+                            <tr v-if="idAlunoEliminar === aluno.id">
+                                <td colspan="7">
+                                    <div class="confirmacao-eliminar">
+                                        <div>
+                                            <strong>Eliminar este aluno?</strong>
+                                            <p>Esta ação não poderá ser desfeita.</p>
+                                        </div>
 
-                            <button
-                                class="btn-eliminar-confirmar"
-                                @click="eliminarAluno(aluno.id)"
-                            >
-                                Sim, eliminar
-                            </button>
-                        </div>
-                    </div>
-                </td>
-            </tr>
-        </template>
+                                        <div class="acoes-confirmacao">
+                                            <button
+                                                class="btn-cancelar"
+                                                @click="cancelarEliminacao"
+                                            >
+                                                Cancelar
+                                            </button>
 
-        <tr v-if="alunosFiltrados.length === 0">
-            <td colspan="7" class="vazio">
-                Ainda não existem alunos registados.
-            </td>
-        </tr>
-    </tbody>
+                                            <button
+                                                class="btn-eliminar-confirmar"
+                                                @click="eliminarAluno(aluno.id)"
+                                            >
+                                                Sim, eliminar
+                                            </button>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
 
-    </table>
-</div>
-
-
+                        <tr v-if="alunosFiltrados.length === 0">
+                            <td colspan="7" class="vazio">
+                                Ainda não existem alunos registados.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
 
-        <!-- Modal de cadastro -->
+        <!-- MODAL DE CADASTRO -->
         <div v-if="mostrarFormulario" class="modal-fundo">
-
             <div class="modal">
-               
-
                 <div class="modal-cabecalho">
                     <div>
                         <h2>Novo aluno</h2>
                         <p>Preenche os dados do aluno.</p>
                     </div>
 
-                    <button type="button" class="btn-fechar" @click="fecharFormulario">
+                    <button
+                        type="button"
+                        class="btn-fechar"
+                        @click="fecharFormulario"
+                    >
                         ×
                     </button>
                 </div>
 
                 <form @submit.prevent="guardarAluno">
-
                     <h3>Dados pessoais</h3>
 
                     <div class="form-grid">
                         <div class="campo">
                             <label>Nome completo</label>
-                            <input v-model="novoAluno.nomeCompleto" required />
+                            <input
+                                v-model="novoAluno.nomeCompleto"
+                                required
+                            />
                         </div>
 
                         <div class="campo">
                             <label>Número de processo</label>
-                            <input v-model="novoAluno.numeroProcesso" required />
+                            <input
+                                v-model="novoAluno.numeroProcesso"
+                                required
+                            />
                         </div>
 
                         <div class="campo">
                             <label>Data de nascimento</label>
-                            <input v-model="novoAluno.dataNascimento" type="date" />
+                            <input
+                                v-model="novoAluno.dataNascimento"
+                                type="date"
+                            />
                         </div>
 
                         <div class="campo">
@@ -912,7 +981,11 @@ async function eliminarAluno(id) {
                     <div class="form-grid">
                         <div class="campo">
                             <label>Nível de ensino</label>
-                            <select v-model="novoAluno.nivelEnsino" required>
+                            <select
+                                v-model="novoAluno.nivelEnsino"
+                                @change="alterarNivelNovoAluno"
+                                required
+                            >
                                 <option value="">Seleccionar</option>
                                 <option>Primário</option>
                                 <option>I Ciclo</option>
@@ -922,17 +995,38 @@ async function eliminarAluno(id) {
 
                         <div class="campo">
                             <label>Classe</label>
-                            <input v-model="novoAluno.classe" placeholder="Ex.: 7.ª classe" />
+                            <select
+                                v-model="novoAluno.classe"
+                                required
+                                :disabled="!novoAluno.nivelEnsino"
+                            >
+                                <option value="">Seleccionar classe</option>
+
+                                <option
+                                    v-for="classe in classesNovoAluno"
+                                    :key="classe"
+                                    :value="classe"
+                                >
+                                    {{ classe }}
+                                </option>
+                            </select>
                         </div>
 
                         <div class="campo">
                             <label>Turma</label>
-                            <input v-model="novoAluno.turma" placeholder="Ex.: A" />
+                            <input
+                                v-model="novoAluno.turma"
+                                placeholder="Ex.: A"
+                            />
                         </div>
                     </div>
 
                     <div class="form-acoes">
-                        <button type="button" class="btn-cancelar" @click="fecharFormulario">
+                        <button
+                            type="button"
+                            class="btn-cancelar"
+                            @click="fecharFormulario"
+                        >
                             Cancelar
                         </button>
 
@@ -940,11 +1034,9 @@ async function eliminarAluno(id) {
                             Guardar aluno
                         </button>
                     </div>
-
                 </form>
             </div>
         </div>
-
     </section>
 </template>
 

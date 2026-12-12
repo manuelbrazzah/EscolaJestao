@@ -3,6 +3,7 @@
 import { ref, computed, onMounted } from 'vue';
 import api from '../services/api';
 import Notificacao from '../components/Notificacao.vue';
+import { Layers, BookOpen, ChevronRight } from 'lucide-vue-next'
 
 // ========================================
 // NIVEIS E CLASSES OFICIAIS
@@ -603,7 +604,7 @@ onMounted(() => {
                         @click="selecionarClasse('Todas')"
                     >
                         <div class="icone-classe">
-                            <icon name="layers" size="xl" />
+                          <Layers :size="22" />
                         </div>
 
                         <div class="info-classe">
@@ -620,7 +621,7 @@ onMounted(() => {
                         @click="selecionarClasse(classe)"
                     >
                         <div class="icone-classe">
-                            <icon name="book-open" size="xl" />
+                            <BookOpen :size="22" />
                         </div>
 
                         <div class="info-classe">
@@ -631,7 +632,7 @@ onMounted(() => {
                             </span>
                         </div>
 
-                        <icon name="chevron-right" class="seta-classe" />
+                       <ChevronRight :size="18" class="seta-classe" />
                     </button>
                 </div>
 

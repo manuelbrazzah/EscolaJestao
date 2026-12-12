@@ -1,3 +1,4 @@
+
 package Jasmy.security;
 
 import io.jsonwebtoken.Claims;
@@ -8,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.util.Collections;
 
 import org.springframework.stereotype.Component;
 
@@ -44,16 +46,23 @@ public class JwtFilter extends OncePerRequestFilter {
                 Claims dados = jwtUtil.extrairDados(token);
 
                 String email = dados.getSubject();
+                String perfil = dados.get("perfil", String.class);
 
-                UsernamePasswordAuthenticationToken autenticacao =
-                    new UsernamePasswordAuthenticationToken(
-                        email,
-                        null,
-                        java.util.Collections.emptyList()
-                    );
+                if (perfil != null && !perfil.isBlank()) {
 
-                SecurityContextHolder.getContext()
-                    .setAuthentication(autenticacao);
+                    SimpleGrantedAuthority autoridade =
+                        new SimpleGrantedAuthority("ROLE_" + perfil);
+
+                    UsernamePasswordAuthenticationToken autenticacao =
+                        new UsernamePasswordAuthenticationToken(
+                            email,
+                            null,
+                            Collections.singletonList(autoridade)
+                        );
+
+                    SecurityContextHolder.getContext()
+                        .setAuthentication(autenticacao);
+                }
             }
         }
 

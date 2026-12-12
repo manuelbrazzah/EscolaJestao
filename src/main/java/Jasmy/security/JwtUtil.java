@@ -1,3 +1,4 @@
+
 package Jasmy.security;
 
 import io.jsonwebtoken.Jwts;
@@ -16,10 +17,11 @@ public class JwtUtil {
         "JASMY_CHAVE_SECRETA_COM_PELO_MENOS_32_CARACTERES".getBytes()
     );
 
-    public String gerarToken(String email) {
+    public String gerarToken(String email, String perfil) {
 
         return Jwts.builder()
             .subject(email)
+            .claim("perfil", perfil)
             .issuedAt(new Date())
             .expiration(new Date(System.currentTimeMillis() + 86400000))
             .signWith(chave)

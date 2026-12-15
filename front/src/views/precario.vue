@@ -1,1388 +1,1049 @@
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
-import api from '../services/api.js';
-import Notificacao from '../components/Notificacao.vue';
+import { ref, computed, onMounted, watch } from 'vue'
+import api from '../services/api.js'
+import Notificacao from '../components/Notificacao.vue'
 
-const precarios = ref([]);
-const cursos = ref([]);
-const notificacao = ref(null);
+const CHAVE_STORAGE = 'jasmy_precario_catalogo_v1'
 
-const mostrarFormulario = ref(false);
-const pesquisa = ref('');
-const filtroNivel = ref('Todos');
+const notificacao = ref(null)
+const servicos = ref([])
+const cursos = ref([])
 
-const precarioSelecionado = ref(null);
-const mostrarFicha = ref(false);
+const carregandoCursos = ref(false)
+const pesquisa = ref('')
+const filtroNivel = ref('Todos')
+const filtroCategoria = ref('Todas')
+const filtroEstado = ref('Todos')
 
-const precarioEmEdicao = ref(null);
-const idPrecarioEmEdicao = ref(null);
-const idPrecarioEliminar = ref(null);
+const mostrarFormulario = ref(false)
+const mostrarFicha = ref(false)
+const mostrarConfirmacao = ref(false)
 
-const novoPrecario = ref({
-    nivelEnsino: '',
-    classe: '',
-    curso: null,
-    precoMatricula: '',
-    precoConfirmacao: '',
-    ativo: true
-});
+const servicoSelecionado = ref(null)
+const servicoEmEdicao = ref(null)
+const idParaEliminar = ref(null)
 
-// Classes disponíveis
+const categorias = [
+  'Serviços académicos',
+  'Documentação',
+  'Produtos escolares',
+  'Actividades e serviços adicionais'
+]
+
+const periodicidades = [
+  'Único',
+  'Mensal',
+  'Trimestral',
+  'Semestral',
+  'Anual'
+]
+
+const niveis = ['Primário', 'I Ciclo', 'II Ciclo']
+
 const classesPorNivel = {
-    'Primário': [
-        '1ª Classe',
-        '2ª Classe',
-        '3ª Classe',
-        '4ª Classe',
-        '5ª Classe',
-        '6ª Classe'
-    ],
-    'I Ciclo': [
-        '7ª Classe',
-        '8ª Classe',
-        '9ª Classe'
-    ],
-    'II Ciclo': [
-        '10ª Classe',
-        '11ª Classe',
-        '12ª Classe',
-        '13ª Classe'
-    ]
-};
-
-const classesDisponiveis = computed(() => {
-    return classesPorNivel[novoPrecario.value.nivelEnsino] || [];
-});
-
-const cursosDisponiveis = computed(() =>
-    cursos.value.filter(curso => curso.ativo)
-);
-
-// Filtros
-const precariosFiltrados = computed(() => {
-    const termo = pesquisa.value.toLowerCase();
-
-    return precarios.value.filter(p => {
-        const correspondePesquisa =
-            (p.classe || '').toLowerCase().includes(termo) ||
-            (p.nivelEnsino || '').toLowerCase().includes(termo) ||
-            (p.curso?.nome || '').toLowerCase().includes(termo);
-
-        const correspondeNivel =
-            filtroNivel.value === 'Todos' ||
-            p.nivelEnsino === filtroNivel.value;
-
-        return correspondePesquisa && correspondeNivel;
-    });
-});
-
-// Totais
-const totalPrecarios = computed(() => precarios.value.length);
-
-const totalAtivos = computed(() =>
-    precarios.value.filter(p => p.ativo).length
-);
-
-const totalInativos = computed(() =>
-    precarios.value.filter(p => !p.ativo).length
-);
-
-// Carregar dados
-async function carregarDados() {
-    try {
-        const [respostaPrecarios, respostaCursos] = await Promise.all([
-            api.get('/precarios'),
-            api.get('/cursos')
-        ]);
-
-        precarios.value = respostaPrecarios.data;
-        cursos.value = respostaCursos.data;
-
-    } catch (erro) {
-        console.error('Erro ao carregar dados:', erro);
-
-        notificacao.value.notificar(
-            'Não foi possível carregar o preçário!',
-            'erro'
-        );
-    }
+  'Primário': [
+    '1ª Classe', '2ª Classe', '3ª Classe',
+    '4ª Classe', '5ª Classe', '6ª Classe'
+  ],
+  'I Ciclo': [
+    '7ª Classe', '8ª Classe', '9ª Classe'
+  ],
+  'II Ciclo': [
+    '10ª Classe', '11ª Classe',
+    '12ª Classe', '13ª Classe'
+  ]
 }
 
-onMounted(carregarDados);
+const formularioInicial = () => ({
+  nome: '',
+  categoria: '',
+  descricao: '',
+  nivelEnsino: '',
+  abrangencia: 'nivel',
+  classe: '',
+  cursoId: '',
+  valor: '',
+  periodicidade: 'Único',
+  ativo: true
+})
 
-// Formulário
-function abrirFormulario() {
-    limparFormulario();
-    mostrarFormulario.value = true;
+const formulario = ref(formularioInicial())
+
+const classesDisponiveis = computed(() => {
+  return classesPorNivel[formulario.value.nivelEnsino] || []
+})
+
+const cursosDisponiveis = computed(() => {
+  return cursos.value.filter(curso => curso.ativo !== false)
+})
+
+const exigeClasse = computed(() => {
+  return ['classe', 'classe_curso'].includes(formulario.value.abrangencia)
+})
+
+const exigeCurso = computed(() => {
+  return ['curso', 'classe_curso'].includes(formulario.value.abrangencia)
+})
+
+const servicosFiltrados = computed(() => {
+  const termo = pesquisa.value.trim().toLowerCase()
+
+  return servicos.value.filter(servico => {
+    const correspondePesquisa =
+      !termo ||
+      servico.nome.toLowerCase().includes(termo) ||
+      servico.codigo.toLowerCase().includes(termo) ||
+      servico.categoria.toLowerCase().includes(termo) ||
+      (servico.classe || '').toLowerCase().includes(termo) ||
+      (servico.nivelEnsino || '').toLowerCase().includes(termo) ||
+      (servico.cursoNome || '').toLowerCase().includes(termo)
+
+    const correspondeNivel =
+      filtroNivel.value === 'Todos' ||
+      servico.nivelEnsino === filtroNivel.value
+
+    const correspondeCategoria =
+      filtroCategoria.value === 'Todas' ||
+      servico.categoria === filtroCategoria.value
+
+    const correspondeEstado =
+      filtroEstado.value === 'Todos' ||
+      (filtroEstado.value === 'Activos' && servico.ativo) ||
+      (filtroEstado.value === 'Inactivos' && !servico.ativo)
+
+    return (
+      correspondePesquisa &&
+      correspondeNivel &&
+      correspondeCategoria &&
+      correspondeEstado
+    )
+  })
+})
+
+const totalServicos = computed(() => servicos.value.length)
+
+const totalAtivos = computed(() =>
+  servicos.value.filter(servico => servico.ativo).length
+)
+
+const totalInativos = computed(() =>
+  servicos.value.filter(servico => !servico.ativo).length
+)
+
+const totalCategorias = computed(() =>
+  new Set(servicos.value.map(servico => servico.categoria)).size
+)
+
+function notificar(mensagem, tipo = 'sucesso') {
+  notificacao.value?.notificar(mensagem, tipo)
+}
+
+function formatarValor(valor) {
+  return new Intl.NumberFormat('pt-AO', {
+    maximumFractionDigits: 2
+  }).format(Number(valor || 0)) + ' Kz'
+}
+
+function formatarData(data) {
+  if (!data) return '—'
+
+  return new Date(data).toLocaleString('pt-AO', {
+    dateStyle: 'short',
+    timeStyle: 'short'
+  })
+}
+
+function nomeDoCurso(cursoId) {
+  const curso = cursos.value.find(
+    item => String(item.id) === String(cursoId)
+  )
+
+  return curso?.nome || 'Curso não encontrado'
+}
+
+function obterAbrangencia(servico) {
+  const partes = [servico.nivelEnsino]
+
+  if (servico.classe) partes.push(servico.classe)
+  if (servico.cursoNome) partes.push(servico.cursoNome)
+
+  return partes.join(' • ')
+}
+
+function gerarCodigo() {
+  const maiorNumero = servicos.value.reduce((maior, servico) => {
+    const numero = Number(String(servico.codigo || '').replace('SER', ''))
+    return Number.isFinite(numero) ? Math.max(maior, numero) : maior
+  }, 0)
+
+  return 'SER' + String(maiorNumero + 1).padStart(3, '0')
+}
+
+function guardarLocalmente() {
+  localStorage.setItem(CHAVE_STORAGE, JSON.stringify(servicos.value))
+}
+
+function carregarLocalmente() {
+  try {
+    const dados = localStorage.getItem(CHAVE_STORAGE)
+    servicos.value = dados ? JSON.parse(dados) : []
+  } catch (erro) {
+    console.error('Erro ao carregar o catálogo local:', erro)
+    servicos.value = []
+    notificar('Não foi possível carregar os dados guardados.', 'erro')
+  }
+}
+
+async function carregarCursos() {
+  carregandoCursos.value = true
+
+  try {
+    const resposta = await api.get('/cursos')
+    cursos.value = Array.isArray(resposta.data) ? resposta.data : []
+  } catch (erro) {
+    console.error('Erro ao carregar cursos:', erro)
+    notificar('Não foi possível carregar os cursos. Verifica a ligação à API.', 'erro')
+  } finally {
+    carregandoCursos.value = false
+  }
+}
+
+function abrirNovoFormulario() {
+  servicoEmEdicao.value = null
+  formulario.value = formularioInicial()
+  mostrarFormulario.value = true
+}
+
+function abrirEdicao(servico) {
+  servicoEmEdicao.value = servico.id
+
+  formulario.value = {
+    nome: servico.nome,
+    categoria: servico.categoria,
+    descricao: servico.descricao || '',
+    nivelEnsino: servico.nivelEnsino,
+    abrangencia: servico.abrangencia,
+    classe: servico.classe || '',
+    cursoId: servico.cursoId || '',
+    valor: servico.valor,
+    periodicidade: servico.periodicidade,
+    ativo: servico.ativo
+  }
+
+  mostrarFicha.value = false
+  mostrarFormulario.value = true
 }
 
 function fecharFormulario() {
-    mostrarFormulario.value = false;
+  mostrarFormulario.value = false
+  servicoEmEdicao.value = null
+  formulario.value = formularioInicial()
 }
 
-function limparFormulario() {
-    novoPrecario.value = {
-        nivelEnsino: '',
-        classe: '',
-        curso: null,
-        precoMatricula: '',
-        precoConfirmacao: '',
-        ativo: true
-    };
+function validarFormulario() {
+  const dados = formulario.value
+
+  if (!dados.nome.trim()) {
+    notificar('Informe o nome do serviço ou produto.', 'erro')
+    return false
+  }
+
+  if (!dados.categoria) {
+    notificar('Seleccione uma categoria.', 'erro')
+    return false
+  }
+
+  if (!dados.nivelEnsino) {
+    notificar('Seleccione o nível de ensino.', 'erro')
+    return false
+  }
+
+  if (exigeClasse.value && !dados.classe) {
+    notificar('Seleccione a classe correspondente.', 'erro')
+    return false
+  }
+
+  if (exigeCurso.value && !dados.cursoId) {
+    notificar('Seleccione o curso correspondente.', 'erro')
+    return false
+  }
+
+  if (exigeCurso.value && dados.nivelEnsino !== 'II Ciclo') {
+    notificar('A selecção de curso só está disponível para o II Ciclo.', 'erro')
+    return false
+  }
+
+  if (dados.valor === '' || Number(dados.valor) <= 0) {
+    notificar('Informe um preço válido, superior a zero.', 'erro')
+    return false
+  }
+
+  return true
 }
 
-function alterarNivel() {
-    novoPrecario.value.classe = '';
-    novoPrecario.value.curso = null;
-}
+function guardarServico() {
+  if (!validarFormulario()) return
 
-// Registar preço
-async function guardarPrecario() {
-    const dados = { ...novoPrecario.value };
+  const dados = formulario.value
+  const curso = exigeCurso.value
+    ? cursos.value.find(item => String(item.id) === String(dados.cursoId))
+    : null
 
-    if (!dados.nivelEnsino || !dados.classe ||
-        dados.precoMatricula === '' || dados.precoConfirmacao === '') {
-        notificacao.value.notificar(
-            'Preencha todos os campos obrigatórios!',
-            'erro'
-        );
-        return;
+  const agora = new Date().toISOString()
+  const valor = Number(dados.valor)
+
+  if (servicoEmEdicao.value) {
+    const indice = servicos.value.findIndex(
+      item => item.id === servicoEmEdicao.value
+    )
+
+    if (indice === -1) {
+      notificar('O registo seleccionado já não existe.', 'erro')
+      return
     }
 
-    if (dados.nivelEnsino === 'II Ciclo' && !dados.curso) {
-        notificacao.value.notificar(
-            'Selecione o curso!',
-            'erro'
-        );
-        return;
+    const anterior = servicos.value[indice]
+    const historico = [...(anterior.historico || [])]
+
+    if (Number(anterior.valor) !== valor) {
+      historico.unshift({
+        valorAnterior: Number(anterior.valor),
+        valorNovo: valor,
+        data: agora
+      })
     }
 
-    if (Number(dados.precoMatricula) < 0 ||
-        Number(dados.precoConfirmacao) < 0) {
-        notificacao.value.notificar(
-            'Os preços não podem ser negativos!',
-            'erro'
-        );
-        return;
+    servicos.value[indice] = {
+      ...anterior,
+      nome: dados.nome.trim(),
+      categoria: dados.categoria,
+      descricao: dados.descricao.trim(),
+      nivelEnsino: dados.nivelEnsino,
+      abrangencia: dados.abrangencia,
+      classe: exigeClasse.value ? dados.classe : '',
+      cursoId: exigeCurso.value ? dados.cursoId : '',
+      cursoNome: curso?.nome || '',
+      valor,
+      periodicidade: dados.periodicidade,
+      ativo: dados.ativo,
+      historico,
+      atualizadoEm: agora
     }
 
-    dados.precoMatricula = Number(dados.precoMatricula);
-    dados.precoConfirmacao = Number(dados.precoConfirmacao);
-
-    dados.curso = dados.nivelEnsino === 'II Ciclo'
-        ? { id: Number(dados.curso) }
-        : null;
-
-    try {
-        const resposta = await api.post('/precarios', dados);
-
-        precarios.value.push(resposta.data);
-
-        limparFormulario();
-        fecharFormulario();
-
-        notificacao.value.notificar(
-            'Preço registado com sucesso!',
-            'sucesso'
-        );
-
-    } catch (erro) {
-        console.error('Erro ao registar preço:', erro);
-
-        notificacao.value.notificar(
-            erro.response?.data?.message ||
-            'Não foi possível registar o preço!',
-            'erro'
-        );
+    notificar('Serviço actualizado com sucesso!')
+  } else {
+    const novoServico = {
+      id: crypto.randomUUID
+        ? crypto.randomUUID()
+        : String(Date.now()),
+      codigo: gerarCodigo(),
+      nome: dados.nome.trim(),
+      categoria: dados.categoria,
+      descricao: dados.descricao.trim(),
+      nivelEnsino: dados.nivelEnsino,
+      abrangencia: dados.abrangencia,
+      classe: exigeClasse.value ? dados.classe : '',
+      cursoId: exigeCurso.value ? dados.cursoId : '',
+      cursoNome: curso?.nome || '',
+      valor,
+      periodicidade: dados.periodicidade,
+      ativo: dados.ativo,
+      historico: [],
+      criadoEm: agora,
+      atualizadoEm: agora
     }
+
+    servicos.value.unshift(novoServico)
+    notificar('Serviço adicionado com sucesso!')
+  }
+
+  guardarLocalmente()
+  fecharFormulario()
 }
 
-// Visualizar
-function visualizarPrecario(precario) {
-    precarioSelecionado.value = precario;
-    mostrarFicha.value = true;
+function abrirFicha(servico) {
+  servicoSelecionado.value = servico
+  mostrarFicha.value = true
 }
 
-function fecharFicha() {
-    mostrarFicha.value = false;
-    precarioSelecionado.value = null;
+function confirmarEliminacao(servico) {
+  idParaEliminar.value = servico.id
+  mostrarConfirmacao.value = true
 }
 
-// Editar
-function editarPrecario(precario) {
-    idPrecarioEmEdicao.value = precario.id;
+function eliminarServico() {
+  servicos.value = servicos.value.filter(
+    servico => servico.id !== idParaEliminar.value
+  )
 
-    precarioEmEdicao.value = {
-        ...precario,
-        curso: precario.curso?.id || null
-    };
+  guardarLocalmente()
+  mostrarConfirmacao.value = false
+  mostrarFicha.value = false
+  idParaEliminar.value = null
+
+  notificar('Registo eliminado com sucesso.')
 }
 
-function cancelarEdicao() {
-    precarioEmEdicao.value = null;
-    idPrecarioEmEdicao.value = null;
+function alternarEstado(servico) {
+  servico.ativo = !servico.ativo
+  servico.atualizadoEm = new Date().toISOString()
+
+  guardarLocalmente()
+
+  notificar(
+    servico.ativo
+      ? 'Serviço activado com sucesso.'
+      : 'Serviço desactivado com sucesso.'
+  )
 }
 
-async function guardarEdicao() {
-    const dados = { ...precarioEmEdicao.value };
+watch(
+  () => formulario.value.nivelEnsino,
+  (novoNivel, nivelAnterior) => {
+    if (novoNivel !== nivelAnterior) {
+      formulario.value.classe = ''
+      formulario.value.cursoId = ''
 
-    dados.precoMatricula = Number(dados.precoMatricula);
-    dados.precoConfirmacao = Number(dados.precoConfirmacao);
-
-    dados.curso = dados.nivelEnsino === 'II Ciclo'
-        ? { id: Number(dados.curso) }
-        : null;
-
-    try {
-        const resposta = await api.put(
-            `/precarios/${idPrecarioEmEdicao.value}`,
-            dados
-        );
-
-        const index = precarios.value.findIndex(
-            p => p.id === idPrecarioEmEdicao.value
-        );
-
-        if (index !== -1) {
-            precarios.value[index] = resposta.data;
-        }
-
-        cancelarEdicao();
-
-        notificacao.value.notificar(
-            'Preço actualizado com sucesso!',
-            'sucesso'
-        );
-
-    } catch (erro) {
-        console.error('Erro ao actualizar preço:', erro);
-
-        notificacao.value.notificar(
-            erro.response?.data?.message ||
-            'Não foi possível actualizar o preço!',
-            'erro'
-        );
+      if (novoNivel !== 'II Ciclo' &&
+          ['curso', 'classe_curso'].includes(formulario.value.abrangencia)) {
+        formulario.value.abrangencia = 'nivel'
+      }
     }
-}
+  }
+)
 
-// Eliminar
-function confirmarEliminacao(id) {
-    idPrecarioEliminar.value = id;
-}
+watch(
+  () => formulario.value.abrangencia,
+  (novaAbrangencia, anterior) => {
+    if (novaAbrangencia !== anterior) {
+      if (!['classe', 'classe_curso'].includes(novaAbrangencia)) {
+        formulario.value.classe = ''
+      }
 
-function cancelarEliminacao() {
-    idPrecarioEliminar.value = null;
-}
-
-async function eliminarPrecario(id) {
-    try {
-        await api.delete(`/precarios/${id}`);
-
-        precarios.value = precarios.value.filter(p => p.id !== id);
-
-        idPrecarioEliminar.value = null;
-
-        notificacao.value.notificar(
-            'Preço eliminado com sucesso!',
-            'sucesso'
-        );
-
-    } catch (erro) {
-        console.error('Erro ao eliminar preço:', erro);
-
-        notificacao.value.notificar(
-            'Não foi possível eliminar o preço!',
-            'erro'
-        );
+      if (!['curso', 'classe_curso'].includes(novaAbrangencia)) {
+        formulario.value.cursoId = ''
+      }
     }
-}
+  }
+)
+
+onMounted(() => {
+  carregarLocalmente()
+  carregarCursos()
+})
 </script>
 
-
 <template>
-    <div class="pagina-precario">
-        <Notificacao ref="notificacao" />
+  <div class="min-h-screen bg-slate-50 p-4 md:p-6">
+    <Notificacao ref="notificacao" />
 
-        <!-- Cabeçalho -->
-        <div class="cabecalho">
-            <div>
-                <h1>Gestão de Preçário</h1>
-                <p>Configure os valores de matrícula e confirmação por nível, classe e curso.</p>
-            </div>
+    <!-- Cabeçalho -->
+    <div class="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-center">
+      <div>
+        <p class="mb-1 text-sm font-semibold text-[#70a99f]">
+          GESTÃO FINANCEIRA
+        </p>
+        <h1 class="text-2xl font-bold text-[#193e53] md:text-3xl">
+          Gestão do Preçário
+        </h1>
+        <p class="mt-1 text-sm text-slate-500">
+          Gere os preços dos serviços e produtos por nível, classe e curso.
+        </p>
+      </div>
 
-            <button class="btn-adicionar" @click="abrirFormulario">
-                + Configurar Preço
-            </button>
-        </div>
-
-        <!-- Cartões de resumo -->
-        <div class="cartoes-resumo">
-            <div class="cartao-resumo">
-                <div class="icone icone-total">💰</div>
-                <div>
-                    <span>Configurações de Preços</span>
-                    <h2>{{ totalPrecarios }}</h2>
-                </div>
-            </div>
-
-            <div class="cartao-resumo">
-                <div class="icone icone-ativo">✓</div>
-                <div>
-                    <span>Preços Activos</span>
-                    <h2>{{ totalAtivos }}</h2>
-                </div>
-            </div>
-
-            <div class="cartao-resumo">
-                <div class="icone icone-inativo">Ⅱ</div>
-                <div>
-                    <span>Preços Inactivos</span>
-                    <h2>{{ totalInativos }}</h2>
-                </div>
-            </div>
-        </div>
-
-        <!-- Lista de preços -->
-        <div class="conteudo-precario">
-            <div class="topo-lista">
-                <div>
-                    <h2>Preços Configurados</h2>
-                    <p>Consulte e actualize os valores definidos pela escola.</p>
-                </div>
-
-                <div class="campo-pesquisa">
-                    <span>⌕</span>
-                    <input
-                        v-model="pesquisa"
-                        type="text"
-                        placeholder="Pesquisar classe, nível ou curso..."
-                    />
-                </div>
-            </div>
-
-            <!-- Filtros -->
-            <div class="filtros-nivel">
-                <button
-                    v-for="nivel in ['Todos', 'Primário', 'I Ciclo', 'II Ciclo']"
-                    :key="nivel"
-                    :class="{ selecionado: filtroNivel === nivel }"
-                    @click="filtroNivel = nivel"
-                >
-                    {{ nivel }}
-                </button>
-            </div>
-
-            <!-- Tabela -->
-            <div class="tabela-container">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Nível</th>
-                            <th>Classe</th>
-                            <th>Curso</th>
-                            <th>Preço Matrícula</th>
-                            <th>Preço Confirmação</th>
-                            <th>Estado</th>
-                            <th>Acções</th>
-                        </tr>
-                    </thead>
-
-                    <tbody>
-                        <tr
-                            v-for="p in precariosFiltrados"
-                            :key="p.id"
-                        >
-                            <!-- Modo normal -->
-                            <template v-if="idPrecarioEmEdicao !== p.id">
-                                <td>
-                                    <span class="nivel-badge">
-                                        {{ p.nivelEnsino }}
-                                    </span>
-                                </td>
-
-                                <td class="classe-texto">
-                                    {{ p.classe }}
-                                </td>
-
-                                <td>
-                                    {{ p.curso?.nome || '—' }}
-                                </td>
-
-                                <td>
-                                    <span class="preco-matricula">
-                                        {{ Number(p.precoMatricula).toLocaleString('pt-AO') }} Kz
-                                    </span>
-                                </td>
-
-                                <td>
-                                    <span class="preco-confirmacao">
-                                        {{ Number(p.precoConfirmacao).toLocaleString('pt-AO') }} Kz
-                                    </span>
-                                </td>
-
-                                <td>
-                                    <span
-                                        :class="p.ativo ? 'estado-ativo' : 'estado-inativo'"
-                                    >
-                                        {{ p.ativo ? 'Activo' : 'Inactivo' }}
-                                    </span>
-                                </td>
-
-                                <td>
-                                    <div class="acoes">
-                                        <button
-                                            class="btn-ver"
-                                            @click="visualizarPrecario(p)"
-                                        >
-                                            Ver
-                                        </button>
-
-                                        <button
-                                            class="btn-editar"
-                                            @click="editarPrecario(p)"
-                                        >
-                                            Editar
-                                        </button>
-
-                                        <button
-                                            class="btn-eliminar"
-                                            @click="confirmarEliminacao(p.id)"
-                                        >
-                                            Eliminar
-                                        </button>
-                                    </div>
-                                </td>
-                            </template>
-
-                            <!-- Modo de edição -->
-                            <template v-else>
-                                <td>
-                                    {{ precarioEmEdicao.nivelEnsino }}
-                                </td>
-
-                                <td>
-                                    {{ precarioEmEdicao.classe }}
-                                </td>
-
-                                <td>
-                                    <select
-                                        v-if="precarioEmEdicao.nivelEnsino === 'II Ciclo'"
-                                        v-model="precarioEmEdicao.curso"
-                                        class="input-edicao"
-                                    >
-                                        <option :value="null">Seleccionar curso</option>
-                                        <option
-                                            v-for="curso in cursosDisponiveis"
-                                            :key="curso.id"
-                                            :value="curso.id"
-                                        >
-                                            {{ curso.nome }}
-                                        </option>
-                                    </select>
-                                    <span v-else>—</span>
-                                </td>
-
-                                <td>
-                                    <input
-                                        v-model="precarioEmEdicao.precoMatricula"
-                                        type="number"
-                                        min="0"
-                                        class="input-edicao"
-                                    />
-                                </td>
-
-                                <td>
-                                    <input
-                                        v-model="precarioEmEdicao.precoConfirmacao"
-                                        type="number"
-                                        min="0"
-                                        class="input-edicao"
-                                    />
-                                </td>
-
-                                <td>
-                                    <select
-                                        v-model="precarioEmEdicao.ativo"
-                                        class="input-edicao"
-                                    >
-                                        <option :value="true">Activo</option>
-                                        <option :value="false">Inactivo</option>
-                                    </select>
-                                </td>
-
-                                <td>
-                                    <div class="acoes">
-                                        <button
-                                            class="btn-guardar"
-                                            @click="guardarEdicao"
-                                        >
-                                            Guardar
-                                        </button>
-
-                                        <button
-                                            class="btn-cancelar"
-                                            @click="cancelarEdicao"
-                                        >
-                                            Cancelar
-                                        </button>
-                                    </div>
-                                </td>
-                            </template>
-                        </tr>
-
-                        <tr v-if="precariosFiltrados.length === 0">
-                            <td colspan="7" class="sem-resultados">
-                                Nenhuma configuração de preço encontrada.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- Modal de registo -->
-        <div
-            v-if="mostrarFormulario"
-            class="modal-fundo"
-            @click.self="fecharFormulario"
-        >
-            <div class="modal">
-                <div class="modal-cabecalho">
-                    <div>
-                        <h2>Configurar Preço</h2>
-                        <p>Defina os valores para a classe seleccionada.</p>
-                    </div>
-
-                    <button class="btn-fechar" @click="fecharFormulario">
-                        ×
-                    </button>
-                </div>
-
-                <form @submit.prevent="guardarPrecario">
-                    <div class="formulario-grid">
-
-                        <div class="campo">
-                            <label>Nível de Ensino *</label>
-                            <select
-                                v-model="novoPrecario.nivelEnsino"
-                                @change="alterarNivel"
-                                required
-                            >
-                                <option value="">Seleccionar nível</option>
-                                <option value="Primário">Ensino Primário</option>
-                                <option value="I Ciclo">I Ciclo</option>
-                                <option value="II Ciclo">II Ciclo</option>
-                            </select>
-                        </div>
-
-                        <div class="campo">
-                            <label>Classe *</label>
-                            <select
-                                v-model="novoPrecario.classe"
-                                :disabled="!novoPrecario.nivelEnsino"
-                                required
-                            >
-                                <option value="">Seleccionar classe</option>
-                                <option
-                                    v-for="classe in classesDisponiveis"
-                                    :key="classe"
-                                    :value="classe"
-                                >
-                                    {{ classe }}
-                                </option>
-                            </select>
-                        </div>
-
-                        <div
-                            v-if="novoPrecario.nivelEnsino === 'II Ciclo'"
-                            class="campo campo-completo"
-                        >
-                            <label>Curso *</label>
-                            <select
-                                v-model="novoPrecario.curso"
-                                required
-                            >
-                                <option value="">Seleccionar curso</option>
-                                <option
-                                    v-for="curso in cursosDisponiveis"
-                                    :key="curso.id"
-                                    :value="curso.id"
-                                >
-                                    {{ curso.nome }}
-                                </option>
-                            </select>
-                        </div>
-
-                        <div class="separador campo-completo">
-                            <span>Valores a cobrar</span>
-                        </div>
-
-                        <div class="campo">
-                            <label>Preço de Matrícula (Kz) *</label>
-                            <input
-                                v-model="novoPrecario.precoMatricula"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                placeholder="Ex.: 15000"
-                                required
-                            />
-                        </div>
-
-                        <div class="campo">
-                            <label>Preço de Confirmação (Kz) *</label>
-                            <input
-                                v-model="novoPrecario.precoConfirmacao"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                placeholder="Ex.: 10000"
-                                required
-                            />
-                        </div>
-
-                    </div>
-
-                    <div class="modal-accoes">
-                        <button
-                            type="button"
-                            class="btn-cancelar"
-                            @click="fecharFormulario"
-                        >
-                            Cancelar
-                        </button>
-
-                        <button type="submit" class="btn-guardar">
-                            Guardar Preço
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- Modal de visualização -->
-        <div
-            v-if="mostrarFicha && precarioSelecionado"
-            class="modal-fundo"
-            @click.self="fecharFicha"
-        >
-            <div class="modal modal-ficha">
-                <div class="modal-cabecalho">
-                    <div>
-                        <h2>Detalhes do Preçário</h2>
-                        <p>Informações da configuração seleccionada.</p>
-                    </div>
-
-                    <button class="btn-fechar" @click="fecharFicha">
-                        ×
-                    </button>
-                </div>
-
-                <div class="ficha-conteudo">
-                    <div class="ficha-icone">💰</div>
-
-                    <h2>{{ precarioSelecionado.nivelEnsino }}</h2>
-
-                    <span class="nivel-badge">
-                        {{ precarioSelecionado.classe }}
-                    </span>
-
-                    <p class="ficha-curso">
-                        {{ precarioSelecionado.curso?.nome || 'Sem curso associado' }}
-                    </p>
-
-                    <div class="ficha-precos">
-                        <div class="preco-card">
-                            <span>Preço de Matrícula</span>
-                            <strong>
-                                {{ Number(precarioSelecionado.precoMatricula).toLocaleString('pt-AO') }} Kz
-                            </strong>
-                        </div>
-
-                        <div class="preco-card">
-                            <span>Preço de Confirmação</span>
-                            <strong>
-                                {{ Number(precarioSelecionado.precoConfirmacao).toLocaleString('pt-AO') }} Kz
-                            </strong>
-                        </div>
-                    </div>
-
-                    <div class="ficha-estado">
-                        <span>Estado da configuração</span>
-                        <strong>
-                            {{ precarioSelecionado.ativo ? 'Activo' : 'Inactivo' }}
-                        </strong>
-                    </div>
-                </div>
-
-                <div class="modal-accoes">
-                    <button class="btn-cancelar" @click="fecharFicha">
-                        Fechar
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Confirmação de eliminação -->
-        <div
-            v-if="idPrecarioEliminar !== null"
-            class="modal-fundo"
-            @click.self="cancelarEliminacao"
-        >
-            <div class="modal modal-confirmacao">
-                <div class="confirmacao-icone">!</div>
-
-                <h2>Eliminar Configuração?</h2>
-
-                <p>
-                    Tens a certeza de que pretendes eliminar esta configuração
-                    de preço? Esta acção não poderá ser desfeita.
-                </p>
-
-                <div class="modal-accoes">
-                    <button
-                        class="btn-cancelar"
-                        @click="cancelarEliminacao"
-                    >
-                        Cancelar
-                    </button>
-
-                    <button
-                        class="btn-eliminar"
-                        @click="eliminarPrecario(idPrecarioEliminar)"
-                    >
-                        Sim, eliminar
-                    </button>
-                </div>
-            </div>
-        </div>
-
+      <button
+        @click="abrirNovoFormulario"
+        class="flex items-center justify-center gap-2 rounded-xl bg-[#193e53] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#24566f]"
+      >
+        <span class="text-lg">＋</span>
+        Novo serviço / produto
+      </button>
     </div>
+
+    <!-- Resumo -->
+    <div class="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div class="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div class="flex items-center justify-between">
+          <p class="text-sm font-medium text-slate-500">Total de registos</p>
+          <span class="rounded-xl bg-blue-50 px-3 py-2 text-xl">📋</span>
+        </div>
+        <p class="mt-3 text-3xl font-bold text-[#193e53]">{{ totalServicos }}</p>
+        <p class="mt-1 text-xs text-slate-400">Serviços e produtos cadastrados</p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div class="flex items-center justify-between">
+          <p class="text-sm font-medium text-slate-500">Registos activos</p>
+          <span class="rounded-xl bg-emerald-50 px-3 py-2 text-xl">✓</span>
+        </div>
+        <p class="mt-3 text-3xl font-bold text-emerald-600">{{ totalAtivos }}</p>
+        <p class="mt-1 text-xs text-slate-400">Disponíveis para utilização</p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div class="flex items-center justify-between">
+          <p class="text-sm font-medium text-slate-500">Registos inactivos</p>
+          <span class="rounded-xl bg-rose-50 px-3 py-2 text-xl">⊘</span>
+        </div>
+        <p class="mt-3 text-3xl font-bold text-rose-500">{{ totalInativos }}</p>
+        <p class="mt-1 text-xs text-slate-400">Temporariamente indisponíveis</p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div class="flex items-center justify-between">
+          <p class="text-sm font-medium text-slate-500">Categorias utilizadas</p>
+          <span class="rounded-xl bg-amber-50 px-3 py-2 text-xl">▦</span>
+        </div>
+        <p class="mt-3 text-3xl font-bold text-amber-600">{{ totalCategorias }}</p>
+        <p class="mt-1 text-xs text-slate-400">Categorias com registos</p>
+      </div>
+    </div>
+
+    <!-- Informação -->
+    <div class="mb-6 flex gap-3 rounded-xl border border-[#d8ebe7] bg-[#f0f8f6] p-4">
+      <span class="text-xl">ℹ️</span>
+      <div>
+        <p class="text-sm font-semibold text-[#193e53]">
+          Preços associados ao enquadramento escolar
+        </p>
+        <p class="mt-1 text-xs leading-5 text-slate-600">
+          Cada registo deve estar associado a um nível de ensino. Pode ainda
+          especificar uma classe e um curso, quando aplicável. Para o mesmo
+          serviço, crie registos separados quando os preços forem diferentes.
+        </p>
+      </div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="mb-5 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div class="relative">
+          <label class="mb-1.5 block text-xs font-semibold text-slate-600">
+            Pesquisar
+          </label>
+          <input
+            v-model="pesquisa"
+            type="text"
+            placeholder="Nome, código, classe ou curso..."
+            class="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-[#70cfc3] focus:bg-white"
+          />
+        </div>
+
+        <div>
+          <label class="mb-1.5 block text-xs font-semibold text-slate-600">
+            Nível de ensino
+          </label>
+          <select
+            v-model="filtroNivel"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+          >
+            <option value="Todos">Todos os níveis</option>
+            <option v-for="nivel in niveis" :key="nivel" :value="nivel">
+              {{ nivel }}
+            </option>
+          </select>
+        </div>
+
+        <div>
+          <label class="mb-1.5 block text-xs font-semibold text-slate-600">
+            Categoria
+          </label>
+          <select
+            v-model="filtroCategoria"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+          >
+            <option value="Todas">Todas as categorias</option>
+            <option v-for="categoria in categorias" :key="categoria" :value="categoria">
+              {{ categoria }}
+            </option>
+          </select>
+        </div>
+
+        <div>
+          <label class="mb-1.5 block text-xs font-semibold text-slate-600">
+            Estado
+          </label>
+          <select
+            v-model="filtroEstado"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+          >
+            <option value="Todos">Todos</option>
+            <option value="Activos">Activos</option>
+            <option value="Inactivos">Inactivos</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tabela -->
+    <div class="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+      <div class="flex flex-col justify-between gap-2 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
+        <div>
+          <h2 class="font-bold text-[#193e53]">Lista de serviços e produtos</h2>
+          <p class="mt-1 text-xs text-slate-400">
+            {{ servicosFiltrados.length }} registo(s) encontrado(s)
+          </p>
+        </div>
+        <span class="text-xs text-slate-400">Valores em Kwanzas (Kz)</span>
+      </div>
+
+      <div v-if="servicosFiltrados.length" class="overflow-x-auto">
+        <table class="w-full min-w-[950px] text-left">
+          <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+            <tr>
+              <th class="px-5 py-4 font-semibold">Código / Serviço</th>
+              <th class="px-5 py-4 font-semibold">Categoria</th>
+              <th class="px-5 py-4 font-semibold">Enquadramento</th>
+              <th class="px-5 py-4 font-semibold">Periodicidade</th>
+              <th class="px-5 py-4 text-right font-semibold">Preço</th>
+              <th class="px-5 py-4 text-center font-semibold">Estado</th>
+              <th class="px-5 py-4 text-center font-semibold">Acções</th>
+            </tr>
+          </thead>
+
+          <tbody class="divide-y divide-slate-100">
+            <tr
+              v-for="servico in servicosFiltrados"
+              :key="servico.id"
+              class="transition hover:bg-slate-50/80"
+            >
+              <td class="px-5 py-4">
+                <p class="text-xs font-semibold text-[#70a99f]">{{ servico.codigo }}</p>
+                <p class="mt-1 font-semibold text-[#193e53]">{{ servico.nome }}</p>
+                <p v-if="servico.descricao" class="mt-1 max-w-[220px] truncate text-xs text-slate-400">
+                  {{ servico.descricao }}
+                </p>
+              </td>
+
+              <td class="px-5 py-4">
+                <span class="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs text-slate-600">
+                  {{ servico.categoria }}
+                </span>
+              </td>
+
+              <td class="px-5 py-4">
+                <p class="text-sm font-medium text-slate-700">
+                  {{ obterAbrangencia(servico) }}
+                </p>
+              </td>
+
+              <td class="px-5 py-4 text-sm text-slate-600">
+                {{ servico.periodicidade }}
+              </td>
+
+              <td class="px-5 py-4 text-right font-bold text-[#193e53]">
+                {{ formatarValor(servico.valor) }}
+              </td>
+
+              <td class="px-5 py-4 text-center">
+                <span
+                  :class="servico.ativo
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-rose-50 text-rose-600'"
+                  class="rounded-full px-3 py-1.5 text-xs font-semibold"
+                >
+                  {{ servico.ativo ? 'Activo' : 'Inactivo' }}
+                </span>
+              </td>
+
+              <td class="px-5 py-4">
+                <div class="flex items-center justify-center gap-1">
+                  <button
+                    @click="abrirFicha(servico)"
+                    title="Ver detalhes"
+                    class="rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    👁
+                  </button>
+                  <button
+                    @click="abrirEdicao(servico)"
+                    title="Editar"
+                    class="rounded-lg p-2 text-slate-500 transition hover:bg-amber-50 hover:text-amber-700"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    @click="alternarEstado(servico)"
+                    :title="servico.ativo ? 'Desactivar' : 'Activar'"
+                    class="rounded-lg p-2 text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-700"
+                  >
+                    {{ servico.ativo ? '⊘' : '✓' }}
+                  </button>
+                  <button
+                    @click="confirmarEliminacao(servico)"
+                    title="Eliminar"
+                    class="rounded-lg p-2 text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
+                  >
+                    🗑
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-else class="px-5 py-16 text-center">
+        <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-3xl">
+          📋
+        </div>
+        <h3 class="font-semibold text-[#193e53]">Nenhum registo encontrado</h3>
+        <p class="mx-auto mt-2 max-w-sm text-sm text-slate-400">
+          Ainda não existem serviços para apresentar ou nenhum registo corresponde aos filtros.
+        </p>
+        <button
+          @click="abrirNovoFormulario"
+          class="mt-5 rounded-xl bg-[#193e53] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#24566f]"
+        >
+          Adicionar primeiro serviço
+        </button>
+      </div>
+    </div>
+
+    <!-- Modal: Novo / Editar -->
+    <div
+      v-if="mostrarFormulario"
+      class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-3 backdrop-blur-sm"
+      @click.self="fecharFormulario"
+    >
+      <div class="my-5 w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div class="flex items-center justify-between bg-[#193e53] px-6 py-5 text-white">
+          <div>
+            <h2 class="text-lg font-bold">
+              {{ servicoEmEdicao ? 'Editar serviço / produto' : 'Novo serviço / produto' }}
+            </h2>
+            <p class="mt-1 text-xs text-white/70">
+              Preencha os dados e defina o enquadramento do preço.
+            </p>
+          </div>
+          <button @click="fecharFormulario" class="rounded-lg px-3 py-2 text-xl transition hover:bg-white/10">
+            ×
+          </button>
+        </div>
+
+        <form @submit.prevent="guardarServico" class="space-y-5 p-6">
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="md:col-span-2">
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Nome do serviço ou produto *
+              </label>
+              <input
+                v-model="formulario.nome"
+                type="text"
+                placeholder="Ex.: Matrícula, Propina, Uniforme..."
+                class="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-[#70cfc3] focus:ring-2 focus:ring-[#70cfc3]/20"
+              />
+            </div>
+
+            <div>
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Categoria *
+              </label>
+              <select
+                v-model="formulario.categoria"
+                class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+              >
+                <option value="">Seleccione a categoria</option>
+                <option v-for="categoria in categorias" :key="categoria" :value="categoria">
+                  {{ categoria }}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Periodicidade *
+              </label>
+              <select
+                v-model="formulario.periodicidade"
+                class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+              >
+                <option v-for="periodo in periodicidades" :key="periodo" :value="periodo">
+                  {{ periodo }}
+                </option>
+              </select>
+            </div>
+
+            <div class="md:col-span-2">
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Descrição
+              </label>
+              <textarea
+                v-model="formulario.descricao"
+                rows="2"
+                placeholder="Descrição adicional (opcional)"
+                class="w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-[#d8ebe7] bg-[#f5faf9] p-4">
+            <h3 class="mb-1 font-bold text-[#193e53]">Enquadramento escolar</h3>
+            <p class="mb-4 text-xs text-slate-500">
+              Todo preço deve estar associado a um nível de ensino.
+            </p>
+
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                  Nível de ensino *
+                </label>
+                <select
+                  v-model="formulario.nivelEnsino"
+                  class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+                >
+                  <option value="">Seleccione o nível</option>
+                  <option v-for="nivel in niveis" :key="nivel" :value="nivel">
+                    {{ nivel }}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                  Aplicação do preço *
+                </label>
+                <select
+                  v-model="formulario.abrangencia"
+                  class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+                >
+                  <option value="nivel">Todo o nível</option>
+                  <option value="classe">Classe específica</option>
+                  <option value="curso" :disabled="formulario.nivelEnsino !== 'II Ciclo'">
+                    Curso específico
+                  </option>
+                  <option value="classe_curso" :disabled="formulario.nivelEnsino !== 'II Ciclo'">
+                    Classe e curso específicos
+                  </option>
+                </select>
+              </div>
+
+              <div v-if="exigeClasse">
+                <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                  Classe *
+                </label>
+                <select
+                  v-model="formulario.classe"
+                  :disabled="!formulario.nivelEnsino"
+                  class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3] disabled:bg-slate-100"
+                >
+                  <option value="">Seleccione a classe</option>
+                  <option v-for="classe in classesDisponiveis" :key="classe" :value="classe">
+                    {{ classe }}
+                  </option>
+                </select>
+              </div>
+
+              <div v-if="exigeCurso">
+                <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                  Curso *
+                </label>
+                <select
+                  v-model="formulario.cursoId"
+                  :disabled="carregandoCursos || !cursosDisponiveis.length"
+                  class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3] disabled:bg-slate-100"
+                >
+                  <option value="">
+                    {{ carregandoCursos ? 'A carregar cursos...' : 'Seleccione o curso' }}
+                  </option>
+                  <option
+                    v-for="curso in cursosDisponiveis"
+                    :key="curso.id"
+                    :value="String(curso.id)"
+                  >
+                    {{ curso.nome }}
+                  </option>
+                </select>
+                <p v-if="!carregandoCursos && !cursosDisponiveis.length" class="mt-1 text-xs text-rose-500">
+                  Não existem cursos activos disponíveis.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Valor (Kz) *
+              </label>
+              <input
+                v-model="formulario.valor"
+                type="number"
+                min="1"
+                step="0.01"
+                placeholder="Ex.: 1500"
+                class="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+              />
+            </div>
+
+            <div>
+              <label class="mb-1.5 block text-sm font-semibold text-slate-700">
+                Estado
+              </label>
+              <select
+                v-model="formulario.ativo"
+                class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#70cfc3]"
+              >
+                <option :value="true">Activo</option>
+                <option :value="false">Inactivo</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              @click="fecharFormulario"
+              class="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              class="rounded-xl bg-[#193e53] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#24566f]"
+            >
+              {{ servicoEmEdicao ? 'Guardar alterações' : 'Cadastrar serviço' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Detalhes -->
+    <div
+      v-if="mostrarFicha && servicoSelecionado"
+      class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-3 backdrop-blur-sm"
+      @click.self="mostrarFicha = false"
+    >
+      <div class="my-5 w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div class="flex items-center justify-between bg-[#193e53] px-6 py-5 text-white">
+          <div>
+            <p class="text-xs font-semibold text-[#70cfc3]">{{ servicoSelecionado.codigo }}</p>
+            <h2 class="mt-1 text-lg font-bold">{{ servicoSelecionado.nome }}</h2>
+          </div>
+          <button @click="mostrarFicha = false" class="rounded-lg px-3 py-2 text-xl hover:bg-white/10">
+            ×
+          </button>
+        </div>
+
+        <div class="space-y-4 p-6">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl bg-slate-50 p-4">
+              <p class="text-xs text-slate-500">Preço definido</p>
+              <p class="mt-1 text-lg font-bold text-[#193e53]">
+                {{ formatarValor(servicoSelecionado.valor) }}
+              </p>
+            </div>
+            <div class="rounded-xl bg-slate-50 p-4">
+              <p class="text-xs text-slate-500">Periodicidade</p>
+              <p class="mt-1 font-semibold text-[#193e53]">
+                {{ servicoSelecionado.periodicidade }}
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <p class="text-xs text-slate-400">Categoria</p>
+              <p class="mt-1 text-sm font-medium text-slate-700">{{ servicoSelecionado.categoria }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-slate-400">Enquadramento</p>
+              <p class="mt-1 text-sm font-medium text-slate-700">
+                {{ obterAbrangencia(servicoSelecionado) }}
+              </p>
+            </div>
+            <div>
+              <p class="text-xs text-slate-400">Descrição</p>
+              <p class="mt-1 text-sm text-slate-700">
+                {{ servicoSelecionado.descricao || 'Sem descrição.' }}
+              </p>
+            </div>
+            <div>
+              <p class="text-xs text-slate-400">Estado</p>
+              <span
+                :class="servicoSelecionado.ativo
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-rose-50 text-rose-600'"
+                class="mt-1 inline-block rounded-full px-3 py-1 text-xs font-semibold"
+              >
+                {{ servicoSelecionado.ativo ? 'Activo' : 'Inactivo' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-4">
+            <h3 class="mb-3 font-bold text-[#193e53]">Histórico de alterações do preço</h3>
+
+            <div v-if="servicoSelecionado.historico?.length" class="max-h-48 space-y-3 overflow-y-auto">
+              <div
+                v-for="(item, indice) in servicoSelecionado.historico"
+                :key="indice"
+                class="rounded-xl bg-slate-50 p-3"
+              >
+                <p class="text-sm font-semibold text-slate-700">
+                  {{ formatarValor(item.valorAnterior) }}
+                  <span class="px-1 text-slate-400">→</span>
+                  {{ formatarValor(item.valorNovo) }}
+                </p>
+                <p class="mt-1 text-xs text-slate-400">{{ formatarData(item.data) }}</p>
+              </div>
+            </div>
+
+            <p v-else class="text-sm text-slate-400">
+              Ainda não existem alterações de preço registadas.
+            </p>
+          </div>
+
+          <div class="flex justify-end gap-3 border-t border-slate-100 pt-4">
+            <button
+              @click="mostrarFicha = false"
+              class="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Fechar
+            </button>
+            <button
+              @click="abrirEdicao(servicoSelecionado)"
+              class="rounded-xl bg-[#193e53] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#24566f]"
+            >
+              Editar
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Confirmar eliminação -->
+    <div
+      v-if="mostrarConfirmacao"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+      @click.self="mostrarConfirmacao = false"
+    >
+      <div class="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl">
+        <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-2xl">
+          🗑
+        </div>
+        <h2 class="mt-4 text-lg font-bold text-[#193e53]">Eliminar registo?</h2>
+        <p class="mt-2 text-sm leading-6 text-slate-500">
+          Esta operação irá remover o serviço ou produto do catálogo local.
+          Não será possível recuperar este registo.
+        </p>
+        <div class="mt-6 flex gap-3">
+          <button
+            @click="mostrarConfirmacao = false"
+            class="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+          >
+            Cancelar
+          </button>
+          <button
+            @click="eliminarServico"
+            class="flex-1 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700"
+          >
+            Eliminar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
-
-<style scoped>
-.pagina-precario {
-    padding: 25px;
-    color: #193e53;
-    background: #f5f8fa;
-    min-height: 100%;
-}
-
-.cabecalho {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 25px;
-    gap: 15px;
-}
-
-.cabecalho h2 {
-    font-size: 25px;
-    font-weight: 700;
-    color: #193e53;
-    margin: 0 0 6px;
-}
-
-.cabecalho p {
-    color: #8995a5;
-    margin: 0;
-    font-size: 14px;
-}
-
-.btn-adicionar {
-    background: #193e53;
-    color: white;
-    border: none;
-    padding: 12px 20px;
-    border-radius: 9px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: .3s;
-}
-
-.btn-adicionar:hover {
-    background: #70cfc3;
-    color: #193e53;
-    transform: translateY(-2px);
-}
-
-/* CARTÕES DE RESUMO */
-.cartoes-resumo {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-    margin-bottom: 25px;
-}
-
-.cartao-resumo {
-    background: white;
-    border-radius: 13px;
-    padding: 20px;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    box-shadow: 0 3px 12px rgba(25, 62, 83, .06);
-    border: 1px solid #edf1f4;
-}
-
-.icone {
-    width: 52px;
-    height: 52px;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 23px;
-}
-
-.icone-total {
-    background: #e8f0f8;
-}
-
-.icone-ativo {
-    background: #e1f7f1;
-}
-
-.icone-inativo {
-    background: #fff0e8;
-}
-
-.cartao-resumo h3 {
-    font-size: 25px;
-    margin: 0;
-    color: #193e53;
-    font-weight: 700;
-}
-
-.cartao-resumo p {
-    margin: 4px 0 0;
-    font-size: 13px;
-    color: #8995a5;
-}
-
-/* CONTEÚDO PRINCIPAL */
-.conteudo-precario {
-    background: white;
-    border-radius: 14px;
-    padding: 22px;
-    box-shadow: 0 3px 12px rgba(25, 62, 83, .05);
-    border: 1px solid #edf1f4;
-}
-
-.topo-lista {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 15px;
-    margin-bottom: 20px;
-}
-
-.topo-lista h3 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 700;
-}
-
-.campo-pesquisa {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 320px;
-    height: 44px;
-    padding: 0 14px;
-    box-sizing: border-box;
-    border: 1px solid #dce4e9;
-    border-radius: 9px;
-    background: #fff;
-    transition: .3s;
-}
-
-.campo-pesquisa:focus-within {
-    border-color: #70cfc3;
-    box-shadow: 0 0 0 3px rgba(112, 207, 195, .15);
-}
-
-.campo-pesquisa input {
-    flex: 1;
-    width: 100%;
-    min-width: 0;
-    height: 100%;
-    padding: 0;
-    border: none;
-    outline: none;
-    box-shadow: none;
-    background: transparent;
-    color: #193e53;
-    font-size: 13px;
-}
-
-.campo-pesquisa input:focus {
-    border: none;
-    outline: none;
-    box-shadow: none;
-}
-
-.campo-pesquisa input::placeholder {
-    color: #8995a5;
-}
-
-@media (max-width: 850px) {
-    .campo-pesquisa {
-        width: 100%;
-    }
-}
-
-.filtros-nivel {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 20px;
-}
-
-.filtros-nivel button {
-    border: 1px solid #dce5e9;
-    background: #f7f9fa;
-    color: #687987;
-    padding: 9px 17px;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-    transition: .2s;
-}
-
-.filtros-nivel button:hover,
-.filtros-nivel button.selecionado {
-    background: #193e53;
-    border-color: #193e53;
-    color: white;
-}
-
-/* TABELA */
-.tabela-container {
-    width: 100%;
-    overflow-x: auto;
-    max-height: 490px;
-    overflow-y: auto;
-    border: 1px solid #edf1f4;
-    border-radius: 10px;
-}
-
-table {
-    width: 100%;
-    min-width: 850px;
-    border-collapse: collapse;
-}
-
-thead {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: #193e53;
-    color: white;
-}
-
-th {
-    padding: 15px 13px;
-    text-align: left;
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-td {
-    padding: 14px 13px;
-    border-bottom: 1px solid #edf1f4;
-    font-size: 13px;
-    color: #536575;
-}
-
-tbody tr:hover {
-    background: #f5fbfa;
-}
-
-.nivel-badge {
-    background: #e8f5f3;
-    color: #287d72;
-    padding: 6px 10px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-.classe-texto {
-    font-weight: 600;
-    color: #193e53;
-}
-
-.preco-matricula,
-.preco-confirmacao {
-    font-weight: 700;
-    color: #193e53;
-    white-space: nowrap;
-}
-
-.estado-ativo,
-.estado-inativo {
-    display: inline-block;
-    padding: 6px 10px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 700;
-}
-
-.estado-ativo {
-    background: #e1f7ed;
-    color: #16845b;
-}
-
-.estado-inativo {
-    background: #fff0ed;
-    color: #cf5848;
-}
-
-/* BOTÕES DE ACÇÃO */
-.acoes {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    white-space: nowrap;
-}
-
-.acoes button {
-    border: none;
-    border-radius: 7px;
-    padding: 8px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: .2s;
-}
-
-.btn-ver {
-    background: #e8f0f8;
-    color: #245a7a;
-}
-
-.btn-editar {
-    background: #e1f7f1;
-    color: #218477;
-}
-
-.btn-eliminar {
-    background: #fff0ed;
-    color: #cf5848;
-}
-
-.acoes button:hover {
-    transform: translateY(-2px);
-    filter: brightness(.96);
-}
-
-.input-edicao {
-    width: 110px;
-    padding: 8px;
-    border: 1px solid #dce4e9;
-    border-radius: 6px;
-    outline: none;
-}
-
-.btn-guardar {
-    background: #193e53;
-    color: white;
-}
-
-.btn-cancelar {
-    background: #edf1f4;
-    color: #536575;
-}
-
-.sem-resultados {
-    text-align: center;
-    padding: 35px;
-    color: #8995a5;
-}
-
-/* MODAIS */
-.modal-fundo {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    background: rgba(13, 35, 48, .58);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding: 20px;
-    backdrop-filter: blur(3px);
-}
-
-.modal {
-    width: 100%;
-    max-width: 650px;
-    max-height: 90vh;
-    overflow-y: auto;
-    background: white;
-    border-radius: 16px;
-    padding: 25px;
-    box-shadow: 0 15px 50px rgba(0, 0, 0, .18);
-    animation: aparecer .25s ease;
-}
-
-.modal-cabecalho {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 25px;
-}
-
-.modal-cabecalho h3 {
-    color: #193e53;
-    font-size: 21px;
-    margin: 0;
-}
-
-.btn-fechar {
-    border: none;
-    background: #f0f4f6;
-    color: #536575;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    font-size: 20px;
-    cursor: pointer;
-}
-
-.formulario-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 18px;
-}
-
-.campo {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.campo label {
-    font-size: 13px;
-    font-weight: 600;
-    color: #536575;
-}
-
-.campo input,
-.campo select {
-    width: 100%;
-    padding: 12px;
-    border: 1px solid #dce4e9;
-    border-radius: 8px;
-    outline: none;
-    background: white;
-    color: #193e53;
-    font-size: 13px;
-    box-sizing: border-box;
-}
-
-.campo input:focus,
-.campo select:focus {
-    border-color: #70cfc3;
-    box-shadow: 0 0 0 3px rgba(112, 207, 195, .13);
-}
-
-.campo-completo {
-    grid-column: 1 / -1;
-}
-
-.separador {
-    grid-column: 1 / -1;
-    border: none;
-    border-top: 1px solid #edf1f4;
-    margin: 5px 0;
-}
-
-.modal-accoes {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 25px;
-}
-
-.modal-accoes button {
-    padding: 11px 20px;
-    border-radius: 8px;
-    border: none;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.modal-accoes button:last-child {
-    background: #193e53;
-    color: white;
-}
-
-.modal-accoes button:first-child {
-    background: #edf1f4;
-    color: #536575;
-}
-
-/* FICHA DE PREÇÁRIO */
-.modal-ficha {
-    background: white;
-    width: 100%;
-    max-width: 520px;
-    border-radius: 16px;
-    padding: 25px;
-    box-shadow: 0 15px 50px rgba(0, 0, 0, .18);
-    animation: aparecer .25s ease;
-}
-
-.ficha-conteudo {
-    text-align: center;
-}
-
-.ficha-icone {
-    width: 65px;
-    height: 65px;
-    margin: 0 auto 15px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #e1f7f1;
-    color: #218477;
-    border-radius: 18px;
-    font-size: 28px;
-}
-
-.ficha-conteudo h3 {
-    margin: 0 0 8px;
-    color: #193e53;
-}
-
-.ficha-curso {
-    color: #8995a5;
-    font-size: 13px;
-    margin-bottom: 20px;
-}
-
-.ficha-precos {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    margin: 20px 0;
-}
-
-.preco-card {
-    background: #f5f9fa;
-    border: 1px solid #e7eef1;
-    padding: 18px 10px;
-    border-radius: 11px;
-}
-
-.preco-card p {
-    font-size: 12px;
-    color: #8995a5;
-    margin: 0 0 10px;
-}
-
-.preco-card h3 {
-    font-size: 20px;
-    color: #193e53;
-    margin: 0;
-}
-
-.ficha-estado {
-    margin-top: 15px;
-}
-
-/* CONFIRMAÇÃO */
-.modal-confirmacao {
-    width: 100%;
-    max-width: 420px;
-    background: white;
-    border-radius: 15px;
-    padding: 28px;
-    text-align: center;
-    box-shadow: 0 15px 50px rgba(0, 0, 0, .18);
-    animation: aparecer .25s ease;
-}
-
-.confirmacao-icone {
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    background: #fff0ed;
-    color: #cf5848;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 25px;
-    margin: 0 auto 15px;
-}
-
-@keyframes aparecer {
-    from {
-        opacity: 0;
-        transform: translateY(12px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-/* RESPONSIVIDADE */
-@media (max-width: 850px) {
-    .cartoes-resumo {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .topo-lista {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .campo-pesquisa {
-        width: 100%;
-        box-sizing: border-box;
-    }
-}
-
-@media (max-width: 600px) {
-    .pagina-precario {
-        padding: 15px;
-    }
-
-    .cabecalho {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .cartoes-resumo {
-        grid-template-columns: 1fr;
-    }
-
-    .conteudo-precario {
-        padding: 14px;
-    }
-
-    .formulario-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .campo-completo,
-    .separador {
-        grid-column: auto;
-    }
-
-    .ficha-precos {
-        grid-template-columns: 1fr;
-    }
-
-    .modal {
-        padding: 18px;
-    }
-}
-</style>
-

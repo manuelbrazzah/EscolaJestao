@@ -3,7 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 
 import Dashboard from '../views/Dashboard.vue';
 import Alunos from '../views/alunos.vue';
-import Professores from '../views/professores.vue';
+import Trabalhadores from '../views/trabalhadores.vue';
 import Cursos from '../views/curso.vue';
 import Precario from '../views/precario.vue';
 import Matriculas from '../views/matricula.vue';
@@ -93,12 +93,12 @@ const routes = [
         }
     },
     {
-        path: '/professores',
-        name: 'Professores',
-        component: Professores,
+        path: '/trabalhadores',
+        name: 'Trabalhadores',
+        component: Trabalhadores,
         meta: {
-            titulo: 'Professores',
-            descricao: 'Gestão de professores'
+            titulo: 'trabalhadores',
+            descricao: 'Gestão de trabalhadores'
         }
     },
     {

@@ -11,7 +11,7 @@ const menuItems = [
     { nome: 'Alunos', icone: '👨‍🎓', rota: '/alunos' },
     { nome: 'Matrículas', icone: '📋', rota: '/matriculas' },
     { nome: 'Turmas', icone: '🏫', rota: '/turmas' },
-    { nome: 'Professores', icone: '👨‍🏫', rota: '/professores' },
+    { nome: 'Trabalhadores', icone: '👨‍💼', rota: '/trabalhadores' },
     { nome: 'Cursos', icone: '🎓', rota: '/cursos' },
     { nome: 'Preçário', icone: '💵', rota: '/precario' },
     { nome: 'Disciplinas', icone: '📚', rota: '/disciplinas' },

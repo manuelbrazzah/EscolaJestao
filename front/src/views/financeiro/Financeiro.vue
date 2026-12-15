@@ -1,55 +1,180 @@
 
+
 <script setup>
 import { ref, computed } from 'vue'
+import { useFinanceiroStore } from '../../stores/financeiro'
+
+const financeiroStore = useFinanceiroStore()
 
 const periodo = ref('Este mês')
 const pesquisa = ref('')
 const filtroTipo = ref('Todos')
 
-const resumo = {
-    saldo: 1575000,
-    entradas: 2450000,
-    saidas: 875000,
-    pendente: 620000
+// FORMATACAO
+const formatar = valor =>
+    new Intl.NumberFormat('pt-AO', {
+        maximumFractionDigits: 0
+    }).format(Number(valor || 0)) + ' Kz'
+
+function converterData(data) {
+    if (!data) return null
+
+    // Formato DD/MM/YYYY
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(data)) {
+        const [dia, mes, ano] = data.split('/')
+        return new Date(Number(ano), Number(mes) - 1, Number(dia))
+    }
+
+    // Formato YYYY-MM-DD
+    const dataTexto = String(data).substring(0, 10)
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dataTexto)) {
+        const [ano, mes, dia] = dataTexto.split('-')
+        return new Date(Number(ano), Number(mes) - 1, Number(dia))
+    }
+
+    const resultado = new Date(data)
+    return Number.isNaN(resultado.getTime()) ? null : resultado
 }
 
-const movimentos = ref([
-    { id: 1, descricao: 'Pagamento de matrícula', categoria: 'Matrícula', data: '11/12/2026', tipo: 'Entrada', valor: 15000, estado: 'Confirmado' },
-    { id: 2, descricao: 'Compra de material de limpeza', categoria: 'Material', data: '10/12/2026', tipo: 'Saída', valor: 35000, estado: 'Confirmado' },
-    { id: 3, descricao: 'Pagamento de propina', categoria: 'Propina', data: '10/12/2026', tipo: 'Entrada', valor: 25000, estado: 'Confirmado' },
-    { id: 4, descricao: 'Pagamento de energia', categoria: 'Electricidade', data: '09/12/2026', tipo: 'Saída', valor: 48000, estado: 'Confirmado' },
-    { id: 5, descricao: 'Pagamento de confirmação', categoria: 'Confirmação', data: '08/12/2026', tipo: 'Entrada', valor: 10000, estado: 'Confirmado' },
-    { id: 6, descricao: 'Aquisição de material escolar', categoria: 'Material escolar', data: '07/12/2026', tipo: 'Saída', valor: 65000, estado: 'Confirmado' }
-])
+function formatarData(data) {
+    const dataConvertida = converterData(data)
 
-const atalhos = [
-    { titulo: 'Registar entrada', descricao: 'Dinheiro recebido pela escola', icone: '＋', rota: '/pagamentos/entradas', cor: 'green' },
-    { titulo: 'Registar saída', descricao: 'Despesas e pagamentos efectuados', icone: '−', rota: '/pagamentos/saidas', cor: 'red' },
-    { titulo: 'Pagamentos escolares', descricao: 'Matrículas, propinas e taxas', icone: '▤', rota: '/pagamentos/escolares', cor: 'blue' },
-    { titulo: 'Gestão de salários', descricao: 'Salários e remunerações', icone: '♙', rota: '/pagamentos/salarios', cor: 'purple' }
-]
+    if (!dataConvertida) return '—'
 
-const movimentosFiltrados = computed(() => {
+    return dataConvertida.toLocaleDateString('pt-PT')
+}
+
+// PERIODO
+const intervaloPeriodo = computed(() => {
+    const hoje = new Date()
+    hoje.setHours(0, 0, 0, 0)
+
+    const inicio = new Date(hoje)
+
+    if (periodo.value === 'Este mês') {
+        inicio.setDate(1)
+    } else if (periodo.value === 'Últimos 30 dias') {
+        inicio.setDate(inicio.getDate() - 29)
+    } else if (periodo.value === 'Este ano') {
+        inicio.setMonth(0, 1)
+    }
+
+    return { inicio, fim: hoje }
+})
+
+// MOVIMENTOS REAIS
+const movimentos = computed(() => {
+    return financeiroStore.todosMovimentos.map(item => {
+        const tipo = item.tipoMovimento || item.tipo
+
+        return {
+            ...item,
+            descricao: item.descricao || 'Movimento financeiro',
+            categoria: item.categoria || 'Outros',
+            data: item.data || item.criadoEm,
+            dataFormatada: formatarData(item.data || item.criadoEm),
+            tipo,
+            valor: Number(item.valor || 0),
+            estado: item.estado || 'Confirmado'
+        }
+    })
+})
+
+// MOVIMENTOS DO PERIODO
+const movimentosPeriodo = computed(() => {
+    const { inicio, fim } = intervaloPeriodo.value
+
     return movimentos.value.filter(item => {
-        const termo = pesquisa.value.toLowerCase()
+        const data = converterData(item.data)
 
+        if (!data) return false
+
+        data.setHours(0, 0, 0, 0)
+
+        return data >= inicio && data <= fim
+    })
+})
+
+// RESUMO
+const totalEntradasPeriodo = computed(() =>
+    movimentosPeriodo.value
+        .filter(item => item.tipo === 'Entrada')
+        .reduce((total, item) => total + item.valor, 0)
+)
+
+const totalSaidasPeriodo = computed(() =>
+    movimentosPeriodo.value
+        .filter(item => item.tipo === 'Saída')
+        .reduce((total, item) => total + item.valor, 0)
+)
+
+const resumo = computed(() => ({
+    saldo: financeiroStore.saldo,
+    entradas: totalEntradasPeriodo.value,
+    saidas: totalSaidasPeriodo.value,
+    pendente: financeiroStore.totalDividaEscolar
+}))
+
+// PERCENTAGEM
+const percentagemEntradas = computed(() => {
+    const total = resumo.value.entradas + resumo.value.saidas
+
+    if (total <= 0) return 0
+
+    return (resumo.value.entradas / total) * 100
+})
+
+// MOVIMENTOS FILTRADOS
+const movimentosFiltrados = computed(() => {
+    const termo = pesquisa.value.toLowerCase().trim()
+
+    return movimentosPeriodo.value.filter(item => {
         const correspondePesquisa =
             item.descricao.toLowerCase().includes(termo) ||
             item.categoria.toLowerCase().includes(termo)
 
         const correspondeTipo =
-            filtroTipo.value === 'Todos' || item.tipo === filtroTipo.value
+            filtroTipo.value === 'Todos' ||
+            item.tipo === filtroTipo.value
 
         return correspondePesquisa && correspondeTipo
     })
 })
 
-const formatar = valor =>
-    new Intl.NumberFormat('pt-AO').format(valor) + ' Kz'
-
-const percentagemEntradas =
-    (resumo.entradas / (resumo.entradas + resumo.saidas)) * 100
+// ATALHOS
+const atalhos = [
+    {
+        titulo: 'Registar entrada',
+        descricao: 'Dinheiro recebido pela escola',
+        icone: '＋',
+        rota: '/pagamentos/entradas',
+        cor: 'green'
+    },
+    {
+        titulo: 'Registar saída',
+        descricao: 'Despesas e pagamentos efectuados',
+        icone: '−',
+        rota: '/pagamentos/saidas',
+        cor: 'red'
+    },
+    {
+        titulo: 'Pagamentos escolares',
+        descricao: 'Matrículas, propinas e taxas',
+        icone: '▤',
+        rota: '/pagamentos/escolares',
+        cor: 'blue'
+    },
+    {
+        titulo: 'Gestão de salários',
+        descricao: 'Salários e remunerações',
+        icone: '♙',
+        rota: '/pagamentos/salarios',
+        cor: 'purple'
+    }
+]
 </script>
+
 
 <template>
     <div class="financeiro">
@@ -182,7 +307,7 @@ const percentagemEntradas =
 
                 <div class="nota-analise">
                     <span>ⓘ</span>
-                    Este resumo apresenta valores demonstrativos.
+                  Valores reais dos movimentos registados no período seleccionado.
                 </div>
             </div>
 

@@ -1,147 +1,19 @@
 
+
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useAlunosStore } from '../../stores/alunos'
+import { useMatriculasStore } from '../../stores/matricula'
+import { usePrecarioStore } from '../../stores/precario'
+import { useFinanceiroStore } from '../../stores/financeiro'
 const router = useRouter()
 
-// DADOS DEMONSTRATIVOS
-const alunos = ref([
-  {
-    id: 1,
-    nome: 'João Manuel',
-    processo: 'JAS001',
-    classe: '10ª Classe',
-    turma: 'A',
-    obrigacoes: [
-      {
-        id: 1,
-        descricao: 'Propina de Dezembro',
-        categoria: 'Propina',
-        devido: 15000,
-        pago: 15000,
-        vencimento: '2026-12-05',
-        pagamentos: [
-          {
-            data: '2026-12-03',
-            valor: 15000,
-            metodo: 'Multicaixa',
-            referencia: 'MC-001'
-          }
-        ]
-      },
-      {
-        id: 2,
-        descricao: 'Taxa de exame',
-        categoria: 'Taxa de provas',
-        devido: 5000,
-        pago: 2000,
-        vencimento: '2026-12-10',
-        pagamentos: [
-          {
-            data: '2026-12-04',
-            valor: 2000,
-            metodo: 'Transferência',
-            referencia: 'TR-001'
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: 2,
-    nome: 'Maria José',
-    processo: 'JAS002',
-    classe: '10ª Classe',
-    turma: 'A',
-    obrigacoes: [
-      {
-        id: 3,
-        descricao: 'Propina de Dezembro',
-        categoria: 'Propina',
-        devido: 15000,
-        pago: 10000,
-        vencimento: '2026-12-05',
-        pagamentos: [
-          {
-            data: '2026-12-02',
-            valor: 10000,
-            metodo: 'Numerário',
-            referencia: 'REC-002'
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: 3,
-    nome: 'Pedro António',
-    processo: 'JAS003',
-    classe: '10ª Classe',
-    turma: 'A',
-    obrigacoes: [
-      {
-        id: 4,
-        descricao: 'Propina de Dezembro',
-        categoria: 'Propina',
-        devido: 15000,
-        pago: 0,
-        vencimento: '2026-12-05',
-        pagamentos: []
-      }
-    ]
-  },
-  {
-    id: 4,
-    nome: 'Ana Paula',
-    processo: 'JAS004',
-    classe: '11ª Classe',
-    turma: 'B',
-    obrigacoes: [
-      {
-        id: 5,
-        descricao: 'Propina de Dezembro',
-        categoria: 'Propina',
-        devido: 15000,
-        pago: 15000,
-        vencimento: '2026-12-05',
-        pagamentos: [
-          {
-            data: '2026-12-01',
-            valor: 15000,
-            metodo: 'Multicaixa',
-            referencia: 'MC-004'
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: 5,
-    nome: 'Carlos Miguel',
-    processo: 'JAS005',
-    classe: '11ª Classe',
-    turma: 'B',
-    obrigacoes: [
-      {
-        id: 6,
-        descricao: 'Propina de Dezembro',
-        categoria: 'Propina',
-        devido: 15000,
-        pago: 5000,
-        vencimento: '2026-12-05',
-        pagamentos: [
-          {
-            data: '2026-12-06',
-            valor: 5000,
-            metodo: 'Numerário',
-            referencia: 'REC-005'
-          }
-        ]
-      }
-    ]
-  }
-])
+const alunosStore = useAlunosStore()
+const matriculasStore = useMatriculasStore()
+const precarioStore = usePrecarioStore()
+const financeiroStore = useFinanceiroStore()
 
 // ESTADOS
 const pesquisa = ref('')
@@ -156,6 +28,7 @@ const obrigacaoSelecionada = ref(null)
 
 const notificacao = ref('')
 const tipoNotificacao = ref('sucesso')
+const carregando = ref(false)
 
 const novoPagamento = ref({
   valor: '',
@@ -164,13 +37,13 @@ const novoPagamento = ref({
   referencia: ''
 })
 
-// FORMATAÇÃO
+// FORMATACAO
 const formatarValor = valor =>
   new Intl.NumberFormat('pt-AO', {
     style: 'currency',
     currency: 'AOA',
     maximumFractionDigits: 0
-  }).format(valor || 0)
+  }).format(Number(valor || 0))
 
 const formatarData = data => {
   if (!data) return '—'
@@ -178,34 +51,188 @@ const formatarData = data => {
   return new Date(`${data}T00:00:00`).toLocaleDateString('pt-PT')
 }
 
-// CÁLCULOS
+// IDENTIFICACAO DOS ALUNOS
+const alunos = computed(() => {
+  return alunosStore.alunos.map(aluno => {
+    const obrigacoes = financeiroStore.obrigacoes
+      .filter(item => Number(item.alunoId) === Number(aluno.id))
+      .map(item => ({
+        ...item,
+        devido: Number(item.valorFinal || 0),
+        pago: Number(item.pago || 0),
+        pagamentos: item.pagamentos || []
+      }))
+
+    return {
+      ...aluno,
+      nome: aluno.nomeCompleto || aluno.nome || '',
+      processo: aluno.numeroProcesso || aluno.processo || '',
+      classe: aluno.classe || '',
+      turma: aluno.turma || '',
+      obrigacoes
+    }
+  })
+})
+
+// PRECARIO
+function precoEstaAtivo(preco) {
+  return preco.ativo === true ||
+    preco.ativo === 1 ||
+    preco.ativo === '1'
+}
+
+function procurarPrecoConfirmacao(matricula) {
+  const classe = matricula.classe
+  const nivel = matricula.nivelEnsino
+  const cursoId = matricula.curso?.id ?? matricula.cursoId
+
+  const precariosAtivos = precarioStore.precarios.filter(preco =>
+    precoEstaAtivo(preco) &&
+    preco.classe === classe &&
+    preco.nivelEnsino === nivel
+  )
+
+  if (cursoId !== undefined && cursoId !== null) {
+    const precoCurso = precariosAtivos.find(preco => {
+      const idPrecoCurso = preco.curso?.id ?? preco.cursoId
+      return Number(idPrecoCurso) === Number(cursoId)
+    })
+
+    if (precoCurso) {
+      return Number(precoCurso.precoConfirmacao || 0)
+    }
+  }
+
+  const precoGeral = precariosAtivos.find(preco => {
+    const idPrecoCurso = preco.curso?.id ?? preco.cursoId
+    return idPrecoCurso === null || idPrecoCurso === undefined
+  })
+
+  return Number(
+    precoGeral?.precoConfirmacao || 0
+  )
+}
+
+// GERAR OBRIGACOES A PARTIR DAS MATRICULAS
+function sincronizarObrigacoes() {
+  for (const matricula of matriculasStore.matriculas) {
+    const alunoId = matricula.aluno?.id ?? matricula.alunoId
+
+    if (!alunoId) continue
+
+    const aluno = alunosStore.alunos.find(
+      item => Number(item.id) === Number(alunoId)
+    )
+
+    if (!aluno) continue
+
+    const anoLectivo = matricula.anoLectivo || ''
+    const origemId = matricula.id
+
+    // O preco aplicado fica guardado na propria matricula.
+    const precoMatricula = Number(matricula.precoAplicado || 0)
+
+    if (precoMatricula > 0) {
+      financeiroStore.adicionarObrigacao({
+        alunoId,
+        alunoNome: aluno.nomeCompleto || aluno.nome,
+        origemId,
+        origemTipo: 'matricula',
+        categoria: 'Matrícula',
+        descricao: `Matrícula ${anoLectivo}`.trim(),
+        valorOriginal: precoMatricula,
+        desconto: 0,
+        vencimento: matricula.dataMatricula || '',
+        anoLectivo,
+        matriculaId: matricula.id
+      })
+    }
+
+    // A confirmacao vem do precario activo.
+    const precoConfirmacao = procurarPrecoConfirmacao(matricula)
+
+    if (precoConfirmacao > 0) {
+      financeiroStore.adicionarObrigacao({
+        alunoId,
+        alunoNome: aluno.nomeCompleto || aluno.nome,
+        origemId,
+        origemTipo: 'matricula',
+        categoria: 'Confirmação de matrícula',
+        descricao: `Confirmação de matrícula ${anoLectivo}`.trim(),
+        valorOriginal: precoConfirmacao,
+        desconto: 0,
+        vencimento: '',
+        anoLectivo,
+        matriculaId: matricula.id
+      })
+    }
+  }
+}
+
+// CARREGAR DADOS
+async function carregarDados() {
+  carregando.value = true
+
+  try {
+    await Promise.all([
+      alunosStore.carregarAlunos(),
+      matriculasStore.carregarMatriculas(),
+      precarioStore.carregarPrecarios()
+    ])
+
+    sincronizarObrigacoes()
+  } catch (erro) {
+    console.error('Erro ao carregar pagamentos escolares:', erro)
+
+    mostrarNotificacao(
+      'Não foi possível carregar todos os dados escolares.',
+      'erro'
+    )
+  } finally {
+    carregando.value = false
+  }
+}
+
+onMounted(carregarDados)
+
+// CALCULOS
 const obterDevido = aluno =>
-  aluno.obrigacoes.reduce((total, item) => total + item.devido, 0)
+  aluno.obrigacoes.reduce(
+    (total, item) => total + Number(item.devido || 0), 0
+  )
 
 const obterPago = aluno =>
-  aluno.obrigacoes.reduce((total, item) => total + item.pago, 0)
+  aluno.obrigacoes.reduce(
+    (total, item) => total + Number(item.pago || 0), 0
+  )
 
 const obterSaldo = aluno =>
-  obterDevido(aluno) - obterPago(aluno)
+  Math.max(obterDevido(aluno) - obterPago(aluno), 0)
 
 const obterSituacao = aluno => {
   const devido = obterDevido(aluno)
   const pago = obterPago(aluno)
 
-  if (pago === 0) return 'Pendente'
+  if (devido === 0 || pago === 0) return 'Pendente'
   if (pago < devido) return 'Parcial'
   return 'Pago'
 }
 
 const totalDevido = computed(() =>
-  alunos.value.reduce((total, aluno) => total + obterDevido(aluno), 0)
+  alunos.value.reduce(
+    (total, aluno) => total + obterDevido(aluno), 0
+  )
 )
 
 const totalPago = computed(() =>
-  alunos.value.reduce((total, aluno) => total + obterPago(aluno), 0)
+  alunos.value.reduce(
+    (total, aluno) => total + obterPago(aluno), 0
+  )
 )
 
-const totalDivida = computed(() => totalDevido.value - totalPago.value)
+const totalDivida = computed(() =>
+  Math.max(totalDevido.value - totalPago.value, 0)
+)
 
 const alunosPendentes = computed(() =>
   alunos.value.filter(aluno => obterSaldo(aluno) > 0).length
@@ -213,7 +240,11 @@ const alunosPendentes = computed(() =>
 
 // FILTROS
 const classesDisponiveis = computed(() => [
-  ...new Set(alunos.value.map(aluno => aluno.classe))
+  ...new Set(
+    alunos.value
+      .map(aluno => aluno.classe)
+      .filter(Boolean)
+  )
 ])
 
 const alunosFiltrados = computed(() => {
@@ -238,7 +269,7 @@ const alunosFiltrados = computed(() => {
   })
 })
 
-// HISTÓRICO DO ALUNO SELECCIONADO
+// HISTORICO DO ALUNO
 const historicoPagamentos = computed(() => {
   if (!alunoSelecionado.value) return []
 
@@ -249,15 +280,21 @@ const historicoPagamentos = computed(() => {
         descricao: obrigacao.descricao
       }))
     )
-    .sort((a, b) => b.data.localeCompare(a.data))
+    .sort((a, b) =>
+      String(b.data).localeCompare(String(a.data))
+    )
 })
 
-// NOTIFICAÇÕES
+// NOTIFICACOES
+let temporizadorNotificacao
+
 const mostrarNotificacao = (mensagem, tipo = 'sucesso') => {
   notificacao.value = mensagem
   tipoNotificacao.value = tipo
 
-  setTimeout(() => {
+  clearTimeout(temporizadorNotificacao)
+
+  temporizadorNotificacao = setTimeout(() => {
     notificacao.value = ''
   }, 3500)
 }
@@ -296,54 +333,72 @@ const cancelarPagamento = () => {
 }
 
 const confirmarPagamento = () => {
-  if (!obrigacaoSelecionada.value || !alunoSelecionado.value) return
+  if (!obrigacaoSelecionada.value || !alunoSelecionado.value) {
+    return
+  }
 
   const valor = Number(novoPagamento.value.valor)
-  const saldo = obrigacaoSelecionada.value.devido -
-    obrigacaoSelecionada.value.pago
 
-  if (!valor || valor <= 0) {
+  const saldo = Number(obrigacaoSelecionada.value.devido) -
+    Number(obrigacaoSelecionada.value.pago)
+
+  if (!Number.isFinite(valor) || valor <= 0) {
     mostrarNotificacao('Introduza um valor válido.', 'erro')
     return
   }
 
-  if (valor > saldo) {
-    mostrarNotificacao('O valor não pode ser superior à dívida.', 'erro')
+  if (valor > saldo + 0.01) {
+    mostrarNotificacao(
+      'O valor não pode ser superior à dívida.',
+      'erro'
+    )
     return
   }
 
   if (!novoPagamento.value.data || !novoPagamento.value.metodo) {
-    mostrarNotificacao('Preencha os campos obrigatórios.', 'erro')
+    mostrarNotificacao(
+      'Preencha os campos obrigatórios.',
+      'erro'
+    )
     return
   }
 
-  const obrigacao = obrigacaoSelecionada.value
+  const resultado = financeiroStore.registarPagamentoEscolar({
+    obrigacaoId: obrigacaoSelecionada.value.id,
+    valor,
+    data: novoPagamento.value.data,
+    metodo: novoPagamento.value.metodo,
+    referencia: novoPagamento.value.referencia
+  })
 
-  obrigacao.pago += valor
-
-  if (!obrigacao.pagamentos) {
-    obrigacao.pagamentos = []
+  if (!resultado.sucesso) {
+    mostrarNotificacao(resultado.mensagem, 'erro')
+    return
   }
 
-  obrigacao.pagamentos.push({
-    data: novoPagamento.value.data,
-    valor,
-    metodo: novoPagamento.value.metodo,
-    referencia: novoPagamento.value.referencia || 'Sem referência'
-  })
+  // Actualizar a referencia da ficha para reflectir os dados recentes.
+  const alunoAtualizado = alunos.value.find(
+    aluno => Number(aluno.id) === Number(alunoSelecionado.value.id)
+  )
+
+  if (alunoAtualizado) {
+    alunoSelecionado.value = alunoAtualizado
+  }
 
   mostrarPagamento.value = false
   obrigacaoSelecionada.value = null
 
-  mostrarNotificacao('Pagamento registado com sucesso!')
+  mostrarNotificacao(resultado.mensagem)
 }
 
+// FILTROS
 const limparFiltros = () => {
   pesquisa.value = ''
   classeSelecionada.value = 'Todas'
   situacaoSelecionada.value = 'Todas'
 }
 </script>
+
 
 <template>
   <div class="pagamentos-page">

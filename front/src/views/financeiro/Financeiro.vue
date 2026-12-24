@@ -1,10 +1,18 @@
 
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useFinanceiroStore } from '../../stores/financeiro'
 
 const financeiroStore = useFinanceiroStore()
+
+// TESTE: CARREGAR CONTAS FINANCEIRAS
+onMounted(async () => {
+    const resultado = await financeiroStore.carregarContasFinanceiras()
+
+    console.log('Resultado do carregamento:', resultado)
+    console.log('Contas financeiras:', financeiroStore.contasFinanceiras)
+})
 
 const periodo = ref('Este mês')
 const pesquisa = ref('')

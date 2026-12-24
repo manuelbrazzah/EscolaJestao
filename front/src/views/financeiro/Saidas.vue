@@ -1,7 +1,4 @@
 
-
-
-
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -58,6 +55,7 @@ const formularioInicial = () => ({
   data: new Date().toISOString().slice(0, 10),
   metodo: 'Dinheiro',
   referencia: '',
+  contaFinanceiraId: '',
   tipoAssociacao: '',
   trabalhadorId: '',
   trabalhadoresIds: [],
@@ -89,6 +87,13 @@ const trabalhadoresDisponiveis = computed(() =>
       numero: t.numeroFuncionario,
       funcao: t.cargo || t.departamento || 'Trabalhador'
     }))
+)
+
+const contasDisponiveis = computed(() =>
+  (financeiroStore.contasFinanceiras || [])
+    .filter(conta =>
+      String(conta.estado || '').toUpperCase() === 'ACTIVA'
+    )
 )
 
 const registos = computed(() => financeiroStore.saidas)
@@ -347,7 +352,7 @@ function limparFormulario() {
   erro.value = ''
 }
 
-function registarSaida() {
+async function registarSaida() {
   if (carregando.value) return
 
   erro.value = ''
@@ -360,9 +365,10 @@ function registarSaida() {
     !dados.descricao.trim() ||
     !dados.valor ||
     !dados.data ||
-    !dados.metodo
+    !dados.metodo ||
+    !dados.contaFinanceiraId
   ) {
-    erro.value = 'Preencha todos os campos obrigatórios.'
+    erro.value = 'Preencha todos os campos obrigatórios, incluindo a conta financeira.'
     return
   }
 
@@ -394,7 +400,7 @@ function registarSaida() {
   const trabalhadorIds = trabalhadoresSelecionados.value.map(t => t.id)
 
   const movimento = {
-    id: `SAI-${Date.now()}`,
+    tipo: 'SAIDA',
     origem: 'manual',
     categoria: dados.categoria,
     descricao: dados.descricao.trim(),
@@ -403,6 +409,7 @@ function registarSaida() {
     metodo: dados.metodo,
     metodoPagamento: dados.metodo,
     referencia: dados.referencia.trim(),
+    contaFinanceiraId: Number(dados.contaFinanceiraId),
     tipoAssociacao: dados.tipoAssociacao,
     associacao,
     trabalhadorId:
@@ -421,7 +428,7 @@ function registarSaida() {
   carregando.value = true
 
   try {
-    const resultado = financeiroStore.registarSaida(movimento)
+    const resultado = await financeiroStore.registarSaida(movimento)
 
     if (!resultado?.sucesso) {
       erro.value = resultado?.mensagem || 'Não foi possível registar a saída.'
@@ -429,10 +436,16 @@ function registarSaida() {
     }
 
     limparFormulario()
-    mostrarNotificacao(resultado.mensagem || 'Saída registada com sucesso!')
+
+    mostrarNotificacao(
+      resultado.mensagem || 'Saída registada com sucesso!'
+    )
   } catch (e) {
     console.error('Erro ao registar saída:', e)
-    erro.value = 'Ocorreu um erro ao registar a saída.'
+
+    erro.value = e.response?.data?.mensagem ||
+      e.response?.data?.message ||
+      'Ocorreu um erro ao registar a saída.'
   } finally {
     carregando.value = false
   }
@@ -444,27 +457,41 @@ function origemRegisto(item) {
     : 'Registo manual'
 }
 
-function eliminarSaida(id) {
-  const resultado = financeiroStore.eliminarSaida(id)
+async function eliminarSaida(id) {
+  try {
+    const resultado = await financeiroStore.eliminarSaida(id)
 
-  mostrarNotificacao(
-    resultado.mensagem,
-    resultado.sucesso ? 'sucesso' : 'erro'
-  )
+    mostrarNotificacao(
+      resultado.mensagem,
+      resultado.sucesso ? 'sucesso' : 'erro'
+    )
+  } catch (e) {
+    console.error('Erro ao eliminar saída:', e)
+
+    mostrarNotificacao(
+      'Não foi possível eliminar a saída.',
+      'erro'
+    )
+  }
 }
 
 onMounted(async () => {
   try {
-    await trabalhadoresStore.carregarTrabalhadores()
+    await Promise.all([
+      trabalhadoresStore.carregarTrabalhadores(),
+      financeiroStore.carregarContasFinanceiras(),
+      financeiroStore.carregarMovimentos()
+    ])
   } catch (e) {
-    console.error('Erro ao carregar trabalhadores:', e)
-    mostrarNotificacao('Não foi possível carregar os trabalhadores.', 'erro')
+    console.error('Erro ao carregar dados financeiros:', e)
+
+    mostrarNotificacao(
+      'Não foi possível carregar todos os dados da página.',
+      'erro'
+    )
   }
 })
 </script>
-
-
-
 
 <template>
   <div class="min-h-screen bg-slate-50 px-4 pb-10 pt-16 text-slate-800 md:px-8">
@@ -743,6 +770,32 @@ onMounted(async () => {
                     {{ metodo }}
                   </option>
                 </select>
+              </div>
+
+              <div>
+                <label class="mb-2 block text-xs font-bold text-slate-600">
+                  Conta financeira de origem *
+                </label>
+
+                <select
+                  v-model="novaSaida.contaFinanceiraId"
+                  required
+                  class="w-full rounded-lg border border-slate-200 px-3 py-3 text-sm outline-none focus:border-blue-500"
+                >
+                  <option value="">Seleccione a conta</option>
+
+                  <option
+                    v-for="conta in contasDisponiveis"
+                    :key="conta.id"
+                    :value="conta.id"
+                  >
+                    {{ conta.nome }}
+                  </option>
+                </select>
+
+                <p class="mt-1 text-xs text-slate-400">
+                  Indique de qual conta da escola sairá o dinheiro.
+                </p>
               </div>
 
               <div>
@@ -1120,7 +1173,7 @@ onMounted(async () => {
           <p class="text-sm font-bold text-blue-800">Integração financeira</p>
           <p class="mt-2 text-xs leading-6 text-blue-700">
             Os pagamentos da Gestão Salarial aparecem automaticamente nesta página.
-            Nesta fase, os movimentos financeiros ainda estão guardados temporariamente no store.
+            As saídas são associadas à conta financeira da escola seleccionada.
           </p>
         </div>
 

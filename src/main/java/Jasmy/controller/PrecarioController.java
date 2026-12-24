@@ -1,10 +1,15 @@
 
+
+
+
 package Jasmy.controller;
 
 import Jasmy.model.precario;
 import Jasmy.services.PrecarioService;
 
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
 import java.util.List;
 
 @RestController
@@ -12,42 +17,44 @@ import java.util.List;
 @CrossOrigin(origins = "http://localhost:5173")
 public class PrecarioController {
 
-    private final PrecarioService precarioService;
+    private final PrecarioService service;
 
-    public PrecarioController(PrecarioService precarioService) {
-        this.precarioService = precarioService;
+    public PrecarioController(PrecarioService service) {
+        this.service = service;
     }
 
-    // Registar preço
-    @PostMapping
-    public precario salvar(@RequestBody precario novoPrecario) {
-        return precarioService.salvar(novoPrecario);
-    }
-
-    // Listar preços
     @GetMapping
-    public List<precario> listarTodos() {
-        return precarioService.listarTodos();
+    public ResponseEntity<List<precario>> listarTodos() {
+        return ResponseEntity.ok(service.listarTodos());
     }
 
-    // Buscar preço por ID
+    @GetMapping("/activos")
+    public ResponseEntity<List<precario>> listarActivos() {
+        return ResponseEntity.ok(service.listarActivos());
+    }
+
     @GetMapping("/{id}")
-    public precario buscarPorId(@PathVariable Long id) {
-        return precarioService.buscarPorId(id);
+    public ResponseEntity<precario> buscarPorId(@PathVariable Long id) {
+        return ResponseEntity.ok(service.buscarPorId(id));
     }
 
-    // Actualizar preço
+    @PostMapping
+    public ResponseEntity<precario> criar(@RequestBody precario dados) {
+        return ResponseEntity.ok(service.criar(dados));
+    }
+
     @PutMapping("/{id}")
-    public precario atualizar(
+    public ResponseEntity<precario> atualizar(
         @PathVariable Long id,
         @RequestBody precario dados
     ) {
-        return precarioService.atualizar(id, dados);
+        return ResponseEntity.ok(service.atualizar(id, dados));
     }
 
-    // Eliminar preço
     @DeleteMapping("/{id}")
-    public void eliminar(@PathVariable Long id) {
-        precarioService.eliminar(id);
+    public ResponseEntity<Void> eliminar(@PathVariable Long id) {
+        service.eliminar(id);
+        return ResponseEntity.noContent().build();
     }
 }
+

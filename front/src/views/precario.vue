@@ -1,16 +1,20 @@
 
+
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '../services/api.js'
+import { usePrecarioStore } from '../stores/precario'
 import Notificacao from '../components/Notificacao.vue'
 
-const CHAVE_STORAGE = 'jasmy_precario_catalogo_v1'
+const precarioStore = usePrecarioStore()
 
 const notificacao = ref(null)
-const servicos = ref([])
 const cursos = ref([])
 
+const servicos = computed(() => precarioStore.precarios)
+
 const carregandoCursos = ref(false)
+
 const pesquisa = ref('')
 const filtroNivel = ref('Todos')
 const filtroCategoria = ref('Todas')
@@ -92,9 +96,9 @@ const servicosFiltrados = computed(() => {
   return servicos.value.filter(servico => {
     const correspondePesquisa =
       !termo ||
-      servico.nome.toLowerCase().includes(termo) ||
-      servico.codigo.toLowerCase().includes(termo) ||
-      servico.categoria.toLowerCase().includes(termo) ||
+      (servico.nome || '').toLowerCase().includes(termo) ||
+      (servico.codigo || '').toLowerCase().includes(termo) ||
+      (servico.categoria || '').toLowerCase().includes(termo) ||
       (servico.classe || '').toLowerCase().includes(termo) ||
       (servico.nivelEnsino || '').toLowerCase().includes(termo) ||
       (servico.cursoNome || '').toLowerCase().includes(termo)
@@ -139,6 +143,15 @@ function notificar(mensagem, tipo = 'sucesso') {
   notificacao.value?.notificar(mensagem, tipo)
 }
 
+function mensagemErro(erro, alternativa) {
+  return (
+    erro?.response?.data?.message ||
+    erro?.response?.data?.error ||
+    erro?.message ||
+    alternativa
+  )
+}
+
 function formatarValor(valor) {
   return new Intl.NumberFormat('pt-AO', {
     maximumFractionDigits: 2
@@ -171,30 +184,6 @@ function obterAbrangencia(servico) {
   return partes.join(' • ')
 }
 
-function gerarCodigo() {
-  const maiorNumero = servicos.value.reduce((maior, servico) => {
-    const numero = Number(String(servico.codigo || '').replace('SER', ''))
-    return Number.isFinite(numero) ? Math.max(maior, numero) : maior
-  }, 0)
-
-  return 'SER' + String(maiorNumero + 1).padStart(3, '0')
-}
-
-function guardarLocalmente() {
-  localStorage.setItem(CHAVE_STORAGE, JSON.stringify(servicos.value))
-}
-
-function carregarLocalmente() {
-  try {
-    const dados = localStorage.getItem(CHAVE_STORAGE)
-    servicos.value = dados ? JSON.parse(dados) : []
-  } catch (erro) {
-    console.error('Erro ao carregar o catálogo local:', erro)
-    servicos.value = []
-    notificar('Não foi possível carregar os dados guardados.', 'erro')
-  }
-}
-
 async function carregarCursos() {
   carregandoCursos.value = true
 
@@ -203,9 +192,24 @@ async function carregarCursos() {
     cursos.value = Array.isArray(resposta.data) ? resposta.data : []
   } catch (erro) {
     console.error('Erro ao carregar cursos:', erro)
-    notificar('Não foi possível carregar os cursos. Verifica a ligação à API.', 'erro')
+    notificar(
+      'Não foi possível carregar os cursos. Verifica a ligação à API.',
+      'erro'
+    )
   } finally {
     carregandoCursos.value = false
+  }
+}
+
+async function carregarServicos() {
+  try {
+    await precarioStore.carregarPrecarios()
+  } catch (erro) {
+    console.error('Erro ao carregar preçário:', erro)
+    notificar(
+      mensagemErro(erro, 'Não foi possível carregar o preçário.'),
+      'erro'
+    )
   }
 }
 
@@ -219,16 +223,16 @@ function abrirEdicao(servico) {
   servicoEmEdicao.value = servico.id
 
   formulario.value = {
-    nome: servico.nome,
-    categoria: servico.categoria,
+    nome: servico.nome || '',
+    categoria: servico.categoria || '',
     descricao: servico.descricao || '',
-    nivelEnsino: servico.nivelEnsino,
-    abrangencia: servico.abrangencia,
+    nivelEnsino: servico.nivelEnsino || '',
+    abrangencia: servico.abrangencia || 'nivel',
     classe: servico.classe || '',
-    cursoId: servico.cursoId || '',
+    cursoId: servico.cursoId ? String(servico.cursoId) : '',
     valor: servico.valor,
-    periodicidade: servico.periodicidade,
-    ativo: servico.ativo
+    periodicidade: servico.periodicidade || 'Único',
+    ativo: servico.ativo !== false
   }
 
   mostrarFicha.value = false
@@ -269,12 +273,22 @@ function validarFormulario() {
     return false
   }
 
-  if (exigeCurso.value && dados.nivelEnsino !== 'II Ciclo') {
-    notificar('A selecção de curso só está disponível para o II Ciclo.', 'erro')
+  if (
+    exigeCurso.value &&
+    dados.nivelEnsino !== 'II Ciclo'
+  ) {
+    notificar(
+      'A selecção de curso só está disponível para o II Ciclo.',
+      'erro'
+    )
     return false
   }
 
-  if (dados.valor === '' || Number(dados.valor) <= 0) {
+  if (
+    dados.valor === '' ||
+    !Number.isFinite(Number(dados.valor)) ||
+    Number(dados.valor) <= 0
+  ) {
     notificar('Informe um preço válido, superior a zero.', 'erro')
     return false
   }
@@ -282,84 +296,66 @@ function validarFormulario() {
   return true
 }
 
-function guardarServico() {
+async function guardarServico() {
   if (!validarFormulario()) return
 
   const dados = formulario.value
+
   const curso = exigeCurso.value
-    ? cursos.value.find(item => String(item.id) === String(dados.cursoId))
+    ? cursos.value.find(
+        item => String(item.id) === String(dados.cursoId)
+      )
     : null
 
-  const agora = new Date().toISOString()
-  const valor = Number(dados.valor)
-
-  if (servicoEmEdicao.value) {
-    const indice = servicos.value.findIndex(
-      item => item.id === servicoEmEdicao.value
-    )
-
-    if (indice === -1) {
-      notificar('O registo seleccionado já não existe.', 'erro')
-      return
-    }
-
-    const anterior = servicos.value[indice]
-    const historico = [...(anterior.historico || [])]
-
-    if (Number(anterior.valor) !== valor) {
-      historico.unshift({
-        valorAnterior: Number(anterior.valor),
-        valorNovo: valor,
-        data: agora
-      })
-    }
-
-    servicos.value[indice] = {
-      ...anterior,
-      nome: dados.nome.trim(),
-      categoria: dados.categoria,
-      descricao: dados.descricao.trim(),
-      nivelEnsino: dados.nivelEnsino,
-      abrangencia: dados.abrangencia,
-      classe: exigeClasse.value ? dados.classe : '',
-      cursoId: exigeCurso.value ? dados.cursoId : '',
-      cursoNome: curso?.nome || '',
-      valor,
-      periodicidade: dados.periodicidade,
-      ativo: dados.ativo,
-      historico,
-      atualizadoEm: agora
-    }
-
-    notificar('Serviço actualizado com sucesso!')
-  } else {
-    const novoServico = {
-      id: crypto.randomUUID
-        ? crypto.randomUUID()
-        : String(Date.now()),
-      codigo: gerarCodigo(),
-      nome: dados.nome.trim(),
-      categoria: dados.categoria,
-      descricao: dados.descricao.trim(),
-      nivelEnsino: dados.nivelEnsino,
-      abrangencia: dados.abrangencia,
-      classe: exigeClasse.value ? dados.classe : '',
-      cursoId: exigeCurso.value ? dados.cursoId : '',
-      cursoNome: curso?.nome || '',
-      valor,
-      periodicidade: dados.periodicidade,
-      ativo: dados.ativo,
-      historico: [],
-      criadoEm: agora,
-      atualizadoEm: agora
-    }
-
-    servicos.value.unshift(novoServico)
-    notificar('Serviço adicionado com sucesso!')
+  const dadosServico = {
+    nome: dados.nome.trim(),
+    categoria: dados.categoria,
+    descricao: dados.descricao.trim(),
+    nivelEnsino: dados.nivelEnsino,
+    abrangencia: dados.abrangencia,
+    classe: exigeClasse.value ? dados.classe : '',
+    cursoId: exigeCurso.value ? Number(dados.cursoId) : null,
+    cursoNome: curso?.nome || '',
+    valor: Number(dados.valor),
+    periodicidade: dados.periodicidade,
+    ativo: dados.ativo
   }
 
-  guardarLocalmente()
-  fecharFormulario()
+  try {
+    if (servicoEmEdicao.value) {
+      const id = servicoEmEdicao.value
+
+      const existente = servicos.value.find(
+        item => String(item.id) === String(id)
+      )
+
+      if (!existente) {
+        notificar('O registo seleccionado já não existe.', 'erro')
+        return
+      }
+
+      await precarioStore.atualizarPrecario(id, dadosServico)
+
+      servicoSelecionado.value = servicos.value.find(
+        item => String(item.id) === String(id)
+      ) || null
+
+      notificar('Serviço actualizado com sucesso!')
+    } else {
+      await precarioStore.adicionarPrecario(dadosServico)
+
+      notificar('Serviço adicionado com sucesso!')
+    }
+
+    fecharFormulario()
+  } catch (erro) {
+    console.error('Erro ao guardar serviço:', erro)
+
+    notificar(
+      mensagemErro(erro, 'Não foi possível guardar o serviço.'),
+      'erro'
+    )
+  }
 }
 
 function abrirFicha(servico) {
@@ -372,30 +368,58 @@ function confirmarEliminacao(servico) {
   mostrarConfirmacao.value = true
 }
 
-function eliminarServico() {
-  servicos.value = servicos.value.filter(
-    servico => servico.id !== idParaEliminar.value
-  )
+async function eliminarServico() {
+  if (!idParaEliminar.value) return
 
-  guardarLocalmente()
-  mostrarConfirmacao.value = false
-  mostrarFicha.value = false
-  idParaEliminar.value = null
+  try {
+    await precarioStore.eliminarPrecario(idParaEliminar.value)
 
-  notificar('Registo eliminado com sucesso.')
+    mostrarConfirmacao.value = false
+    mostrarFicha.value = false
+    servicoSelecionado.value = null
+    idParaEliminar.value = null
+
+    notificar('Registo eliminado com sucesso.')
+  } catch (erro) {
+    console.error('Erro ao eliminar serviço:', erro)
+
+    notificar(
+      mensagemErro(erro, 'Não foi possível eliminar o registo.'),
+      'erro'
+    )
+  }
 }
 
-function alternarEstado(servico) {
-  servico.ativo = !servico.ativo
-  servico.atualizadoEm = new Date().toISOString()
+async function alternarEstado(servico) {
+  try {
+    await precarioStore.alternarEstado(servico.id)
 
-  guardarLocalmente()
+    if (
+      servicoSelecionado.value &&
+      String(servicoSelecionado.value.id) === String(servico.id)
+    ) {
+      servicoSelecionado.value = servicos.value.find(
+        item => String(item.id) === String(servico.id)
+      ) || null
+    }
 
-  notificar(
-    servico.ativo
-      ? 'Serviço activado com sucesso.'
-      : 'Serviço desactivado com sucesso.'
-  )
+    const actualizado = servicos.value.find(
+      item => String(item.id) === String(servico.id)
+    )
+
+    notificar(
+      actualizado?.ativo
+        ? 'Serviço activado com sucesso.'
+        : 'Serviço desactivado com sucesso.'
+    )
+  } catch (erro) {
+    console.error('Erro ao alterar estado:', erro)
+
+    notificar(
+      mensagemErro(erro, 'Não foi possível alterar o estado do serviço.'),
+      'erro'
+    )
+  }
 }
 
 watch(
@@ -405,8 +429,10 @@ watch(
       formulario.value.classe = ''
       formulario.value.cursoId = ''
 
-      if (novoNivel !== 'II Ciclo' &&
-          ['curso', 'classe_curso'].includes(formulario.value.abrangencia)) {
+      if (
+        novoNivel !== 'II Ciclo' &&
+        ['curso', 'classe_curso'].includes(formulario.value.abrangencia)
+      ) {
         formulario.value.abrangencia = 'nivel'
       }
     }
@@ -428,11 +454,14 @@ watch(
   }
 )
 
-onMounted(() => {
-  carregarLocalmente()
-  carregarCursos()
+onMounted(async () => {
+  await Promise.all([
+    carregarServicos(),
+    carregarCursos()
+  ])
 })
 </script>
+
 
 <template>
   <div class="min-h-screen bg-slate-50 p-4 md:p-6">

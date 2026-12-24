@@ -124,7 +124,7 @@ public class MatriculaService {
             );
 
         dados.setAluno(alunoExistente);
-        dados.setPrecoAplicado(preco.getPrecoMatricula());
+        dados.setPrecoAplicado(preco.getValor());
         dados.setDataMatricula(LocalDate.now());
         dados.setEstado("Activa");
 
@@ -210,3 +210,6 @@ public class MatriculaService {
         matriculaRepository.delete(existente);
     }
 }
+ 
+
+

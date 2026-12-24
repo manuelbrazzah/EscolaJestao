@@ -1,140 +1,199 @@
 
+
+
 package Jasmy.services;
 
 import Jasmy.model.precario;
+import Jasmy.model.historico_precario;
 import Jasmy.model.curso;
 import Jasmy.repositories.PrecarioRepository;
 import Jasmy.repositories.CursoRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 @Service
 public class PrecarioService {
 
-    private final PrecarioRepository precarioRepository;
+    private final PrecarioRepository repository;
     private final CursoRepository cursoRepository;
 
     public PrecarioService(
-        PrecarioRepository precarioRepository,
+        PrecarioRepository repository,
         CursoRepository cursoRepository
     ) {
-        this.precarioRepository = precarioRepository;
+        this.repository = repository;
         this.cursoRepository = cursoRepository;
     }
 
-    // Validar os dados do precário
-    private void validar(precario dados, Long idAtual) {
-
-        if (dados.getNivelEnsino() == null ||
-            dados.getNivelEnsino().isBlank()) {
-            throw new RuntimeException("Informe o nível de ensino!");
-        }
-
-        if (dados.getClasse() == null ||
-            dados.getClasse().isBlank()) {
-            throw new RuntimeException("Informe a classe!");
-        }
-
-        if (dados.getPrecoMatricula() == null ||
-            dados.getPrecoMatricula().compareTo(BigDecimal.ZERO) < 0) {
-            throw new RuntimeException("O preço da matrícula não pode ser negativo!");
-        }
-
-        if (dados.getPrecoConfirmacao() == null ||
-            dados.getPrecoConfirmacao().compareTo(BigDecimal.ZERO) < 0) {
-            throw new RuntimeException("O preço da confirmação não pode ser negativo!");
-        }
-
-        boolean segundoCiclo = dados.getNivelEnsino().equals("II Ciclo");
-
-        if (segundoCiclo && dados.getCurso() == null) {
-            throw new RuntimeException("Selecione o curso do II Ciclo!");
-        }
-
-        if (!segundoCiclo) {
-            dados.setCurso(null);
-        } else {
-            Long cursoId = dados.getCurso().getId();
-
-            if (cursoId == null) {
-                throw new RuntimeException("Curso inválido!");
-            }
-
-            curso cursoExistente = cursoRepository.findById(cursoId)
-                .orElseThrow(() -> new RuntimeException("Curso não encontrado!"));
-
-            if (!Boolean.TRUE.equals(cursoExistente.getAtivo())) {
-                throw new RuntimeException("Este curso está inactivo!");
-            }
-
-            dados.setCurso(cursoExistente);
-        }
-
-        // Evitar preços repetidos para a mesma classe e curso
-        boolean duplicado = precarioRepository.findAll().stream()
-            .anyMatch(p ->
-                Objects.equals(p.getNivelEnsino(), dados.getNivelEnsino()) &&
-                Objects.equals(p.getClasse(), dados.getClasse()) &&
-                Objects.equals(
-                    p.getCurso() != null ? p.getCurso().getId() : null,
-                    dados.getCurso() != null ? dados.getCurso().getId() : null
-                ) &&
-                !Objects.equals(p.getId(), idAtual)
-            );
-
-        if (duplicado) {
-            throw new RuntimeException(
-                "Já existe um preço configurado para esta classe e curso!"
-            );
-        }
-    }
-
-    // Registar preço
-    public precario salvar(precario novoPrecario) {
-
-        validar(novoPrecario, null);
-
-        novoPrecario.setAtivo(true);
-
-        return precarioRepository.save(novoPrecario);
-    }
-
-    // Listar todos os preços
     public List<precario> listarTodos() {
-        return precarioRepository.findAll();
+        return repository.findAllByOrderByNomeAsc();
     }
 
-    // Buscar preço por ID
+    public List<precario> listarActivos() {
+        return repository.findByAtivoTrueOrderByNomeAsc();
+    }
+
     public precario buscarPorId(Long id) {
-        return precarioRepository.findById(id)
+        return repository.findById(id)
             .orElseThrow(() ->
-                new RuntimeException("Preço não encontrado!")
+                new RuntimeException("Serviço do precário não encontrado.")
             );
     }
 
-    // Actualizar preço
-    public precario atualizar(Long id, precario dados) {
+    @Transactional
+    public precario criar(precario dados) {
+        validarDados(dados);
 
+        dados.setId(null);
+        dados.setCodigo(gerarCodigo());
+
+        if (dados.getAtivo() == null) {
+            dados.setAtivo(true);
+        }
+
+        prepararCurso(dados);
+        dados.setHistorico(new ArrayList<>());
+
+        return repository.save(dados);
+    }
+
+    @Transactional
+    public precario atualizar(Long id, precario dados) {
         precario existente = buscarPorId(id);
 
-        validar(dados, id);
+        validarDados(dados);
 
+        BigDecimal valorAnterior = existente.getValor();
+        BigDecimal valorNovo = dados.getValor();
+
+        existente.setNome(dados.getNome());
+        existente.setCategoria(dados.getCategoria());
+        existente.setDescricao(dados.getDescricao());
         existente.setNivelEnsino(dados.getNivelEnsino());
+        existente.setAbrangencia(dados.getAbrangencia());
         existente.setClasse(dados.getClasse());
-        existente.setCurso(dados.getCurso());
-        existente.setPrecoMatricula(dados.getPrecoMatricula());
-        existente.setPrecoConfirmacao(dados.getPrecoConfirmacao());
-        existente.setAtivo(dados.getAtivo());
+        existente.setValor(valorNovo);
+        existente.setPeriodicidade(dados.getPeriodicidade());
 
-        return precarioRepository.save(existente);
+        if (dados.getAtivo() != null) {
+            existente.setAtivo(dados.getAtivo());
+        }
+
+        prepararCurso(dados);
+        existente.setCurso(dados.getCurso());
+
+        if (valorAnterior.compareTo(valorNovo) != 0) {
+            historico_precario item = new historico_precario();
+            item.setValorAnterior(valorAnterior);
+            item.setValorNovo(valorNovo);
+            existente.adicionarHistorico(item);
+        }
+
+        return repository.save(existente);
     }
 
-    // Eliminar preço
+    @Transactional
     public void eliminar(Long id) {
         precario existente = buscarPorId(id);
-        precarioRepository.delete(existente);
+        repository.delete(existente);
+    }
+
+    private void validarDados(precario dados) {
+        if (dados == null) {
+            throw new RuntimeException("Os dados são obrigatórios.");
+        }
+
+        if (dados.getNome() == null || dados.getNome().isBlank()) {
+            throw new RuntimeException("O nome do serviço é obrigatório.");
+        }
+
+        if (dados.getCategoria() == null || dados.getCategoria().isBlank()) {
+            throw new RuntimeException("A categoria é obrigatória.");
+        }
+
+        if (dados.getNivelEnsino() == null || dados.getNivelEnsino().isBlank()) {
+            throw new RuntimeException("O nível de ensino é obrigatório.");
+        }
+
+        if (dados.getAbrangencia() == null || dados.getAbrangencia().isBlank()) {
+            throw new RuntimeException("A abrangência é obrigatória.");
+        }
+
+        if (dados.getValor() == null ||
+            dados.getValor().compareTo(BigDecimal.ZERO) < 0) {
+            throw new RuntimeException("O valor não pode ser negativo.");
+        }
+
+        if (dados.getPeriodicidade() == null || dados.getPeriodicidade().isBlank()) {
+            throw new RuntimeException("A periodicidade é obrigatória.");
+        }
+
+        String abrangencia = dados.getAbrangencia();
+
+        if (!List.of("nivel", "classe", "curso", "classe_curso").contains(abrangencia)) {
+            throw new RuntimeException("Abrangência inválida.");
+        }
+
+        if (("classe".equals(abrangencia) || "classe_curso".equals(abrangencia)) &&
+            (dados.getClasse() == null || dados.getClasse().isBlank())) {
+            throw new RuntimeException("A classe é obrigatória.");
+        }
+
+        if (("curso".equals(abrangencia) || "classe_curso".equals(abrangencia)) &&
+            dados.getCurso() == null) {
+            throw new RuntimeException("O curso é obrigatório.");
+        }
+    }
+
+    private void prepararCurso(precario dados) {
+        String abrangencia = dados.getAbrangencia();
+
+        if ("curso".equals(abrangencia) || "classe_curso".equals(abrangencia)) {
+            if (dados.getCurso() == null || dados.getCurso().getId() == null) {
+                throw new RuntimeException("Seleccione um curso válido.");
+            }
+
+            curso cursoEncontrado = cursoRepository.findById(
+                dados.getCurso().getId()
+            ).orElseThrow(() ->
+                new RuntimeException("Curso não encontrado.")
+            );
+
+            dados.setCurso(cursoEncontrado);
+        } else {
+            dados.setCurso(null);
+        }
+
+        if ("nivel".equals(abrangencia) || "curso".equals(abrangencia)) {
+            dados.setClasse(null);
+        }
+    }
+
+    private String gerarCodigo() {
+        List<precario> todos = repository.findAll();
+        int maiorNumero = 0;
+
+        for (precario item : todos) {
+            String codigo = item.getCodigo();
+
+            if (codigo != null && codigo.matches("SER\\d+")) {
+                int numero = Integer.parseInt(codigo.substring(3));
+                maiorNumero = Math.max(maiorNumero, numero);
+            }
+        }
+
+        String novoCodigo;
+
+        do {
+            maiorNumero++;
+            novoCodigo = String.format("SER%03d", maiorNumero);
+        } while (repository.existsByCodigoIgnoreCase(novoCodigo));
+
+        return novoCodigo;
     }
 }

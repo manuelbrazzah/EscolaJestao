@@ -57,6 +57,7 @@ const novoRegisto = ref({
   valor: '',
   data: new Date().toISOString().slice(0, 10),
   metodoPagamento: 'Dinheiro',
+  contaFinanceiraId: '',
   tipoAssociacao: '',
   associacao: '',
   alunoId: '',
@@ -91,6 +92,12 @@ const trabalhadoresDisponiveis = computed(() =>
       numero: trabalhador.numeroFuncionario,
       cargo: trabalhador.cargo
     }))
+)
+
+const contasDisponiveis = computed(() =>
+  financeiroStore.contasFinanceiras.filter(
+    conta => conta.estado?.toUpperCase() === 'ACTIVA'
+  )
 )
 
 const registos = computed(() => financeiroStore.entradas)
@@ -298,7 +305,6 @@ function alternarAluno(id) {
     novoRegisto.value.valoresPorAluno = valores
   } else {
     novoRegisto.value.alunosIds.push(numeroId)
-
     novoRegisto.value.valoresPorAluno[numeroId] = ''
   }
 }
@@ -333,6 +339,7 @@ function limparFormulario() {
     valor: '',
     data: new Date().toISOString().slice(0, 10),
     metodoPagamento: 'Dinheiro',
+    contaFinanceiraId: '',
     tipoAssociacao: '',
     associacao: '',
     alunoId: '',
@@ -355,8 +362,18 @@ async function registarEntrada() {
 
   const dados = novoRegisto.value
 
-  if (!dados.categoria || !dados.descricao.trim() || Number(dados.valor) <= 0 || !dados.data) {
+  if (
+    !dados.categoria ||
+    !dados.descricao.trim() ||
+    Number(dados.valor) <= 0 ||
+    !dados.data
+  ) {
     mostrarNotificacao('Preencha correctamente os dados da entrada.', 'erro')
+    return
+  }
+
+  if (!dados.contaFinanceiraId) {
+    mostrarNotificacao('Seleccione a conta financeira que recebeu o dinheiro.', 'erro')
     return
   }
 
@@ -370,38 +387,56 @@ async function registarEntrada() {
   }
 
   const movimento = {
+    tipo: 'ENTRADA',
     categoria: dados.categoria,
     descricao: dados.descricao.trim(),
     valor: Number(dados.valor),
     data: dados.data,
     metodoPagamento: dados.metodoPagamento,
+    contaFinanceiraId: Number(dados.contaFinanceiraId),
     tipoAssociacao: dados.tipoAssociacao,
     associacao,
+    alunoId: dados.tipoAssociacao === 'aluno'
+      ? Number(dados.alunoId)
+      : alunosSelecionados.value.length === 1
+        ? alunosSelecionados.value[0].id
+        : null,
     alunoIds: alunosSelecionados.value.map(aluno => aluno.id),
     valoresIndividuais: alunosSelecionados.value.map(aluno => ({
       alunoId: aluno.id,
       nome: aluno.nome,
       valor: Number(dados.valoresPorAluno[aluno.id] || 0)
     })),
-    trabalhadorId: dados.trabalhadorId || null,
+    trabalhadorId: dados.trabalhadorId
+      ? Number(dados.trabalhadorId)
+      : null,
     origem: 'manual'
   }
 
   carregando.value = true
 
   try {
-    const resultado = financeiroStore.registarEntrada(movimento)
+    const resultado = await financeiroStore.registarEntrada(movimento)
 
     if (!resultado?.sucesso) {
-      mostrarNotificacao(resultado?.mensagem || 'Não foi possível registar a entrada.', 'erro')
+      mostrarNotificacao(
+        resultado?.mensagem || 'Não foi possível registar a entrada.',
+        'erro'
+      )
       return
     }
 
     mostrarNotificacao('Entrada registada com sucesso!')
     limparFormulario()
   } catch (erro) {
-    console.error(erro)
-    mostrarNotificacao('Ocorreu um erro ao registar a entrada.', 'erro')
+    console.error('Erro ao registar entrada:', erro)
+    mostrarNotificacao(
+      erro.response?.data?.mensagem ||
+      erro.response?.data?.message ||
+      erro.message ||
+      'Ocorreu um erro ao registar a entrada.',
+      'erro'
+    )
   } finally {
     carregando.value = false
   }
@@ -415,11 +450,16 @@ onMounted(async () => {
   try {
     await Promise.all([
       alunosStore.carregarAlunos(),
-      trabalhadoresStore.carregarTrabalhadores()
+      trabalhadoresStore.carregarTrabalhadores(),
+      financeiroStore.carregarContasFinanceiras(),
+      financeiroStore.carregarMovimentos()
     ])
   } catch (erro) {
     console.error('Erro ao carregar dados:', erro)
-    mostrarNotificacao('Não foi possível carregar todos os dados necessários.', 'erro')
+    mostrarNotificacao(
+      'Não foi possível carregar todos os dados necessários.',
+      'erro'
+    )
   }
 })
 </script>
@@ -526,6 +566,23 @@ onMounted(async () => {
                 </option>
               </select>
             </div>
+
+            <div class="campo">
+              <label>Conta financeira de destino <span>*</span></label>
+              <select v-model="novoRegisto.contaFinanceiraId" required>
+                <option value="">Seleccione a conta que recebeu o dinheiro</option>
+                <option
+                  v-for="conta in contasDisponiveis"
+                  :key="conta.id"
+                  :value="conta.id"
+                >
+                  {{ conta.nome }}{{ conta.banco ? ' — ' + conta.banco : '' }}
+                </option>
+              </select>
+              <small v-if="!contasDisponiveis.length" style="color: #c34444;">
+                Não existem contas financeiras activas disponíveis.
+              </small>
+            </div>
           </div>
 
           <div class="separador"></div>
@@ -553,7 +610,6 @@ onMounted(async () => {
             </button>
           </div>
 
-          <!-- Aluno individual -->
           <div v-if="novoRegisto.tipoAssociacao === 'aluno'" class="associacao-box">
             <h3>Seleccionar aluno</h3>
             <p>Escolha o aluno ao qual esta entrada está associada.</p>
@@ -587,7 +643,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Grupo de alunos -->
           <div v-if="novoRegisto.tipoAssociacao === 'grupo'" class="associacao-box">
             <h3>Seleccionar alunos</h3>
             <p>Seleccione todos os alunos que fazem parte desta entrada.</p>
@@ -625,7 +680,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Turma ou classe -->
           <div v-if="novoRegisto.tipoAssociacao === 'turma'" class="associacao-box">
             <h3>Seleccionar turma</h3>
             <p>Escolha a classe e a turma para carregar os respectivos alunos.</p>
@@ -657,7 +711,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Trabalhador -->
           <div v-if="novoRegisto.tipoAssociacao === 'trabalhador'" class="associacao-box">
             <h3>Seleccionar trabalhador</h3>
             <p>Escolha o trabalhador associado a esta entrada.</p>
@@ -674,7 +727,6 @@ onMounted(async () => {
             </select>
           </div>
 
-          <!-- Encarregado -->
           <div v-if="novoRegisto.tipoAssociacao === 'encarregado'" class="associacao-box">
             <h3>Dados do encarregado</h3>
             <div class="campos-grid">
@@ -689,7 +741,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Entidade externa -->
           <div v-if="novoRegisto.tipoAssociacao === 'entidade'" class="associacao-box">
             <h3>Dados da entidade</h3>
             <div class="campo">
@@ -698,7 +749,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Outra origem -->
           <div v-if="novoRegisto.tipoAssociacao === 'outra'" class="associacao-box">
             <h3>Identificar outra origem</h3>
             <div class="campo">
@@ -707,7 +757,6 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Valores individuais -->
           <div
             v-if="['aluno', 'grupo', 'turma'].includes(novoRegisto.tipoAssociacao) && alunosSelecionados.length"
             class="associacao-box valores-alunos"
@@ -776,7 +825,7 @@ onMounted(async () => {
               Limpar formulário
             </button>
 
-            <button type="submit" class="btn-registar" :disabled="carregando">
+            <button type="submit" class="btn-registar" :disabled="carregando || !contasDisponiveis.length">
               {{ carregando ? 'A registar...' : '✓ Registar entrada' }}
             </button>
           </div>
@@ -807,7 +856,7 @@ onMounted(async () => {
       <div class="secao-titulo">
         <div>
           <h2>Entradas recentes</h2>
-          <p>Histórico dos valores registados nesta sessão.</p>
+          <p>Histórico dos valores registados.</p>
         </div>
         <span class="contador">{{ registos.length }} registo(s)</span>
       </div>

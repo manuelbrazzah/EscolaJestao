@@ -1,5 +1,4 @@
 
-
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -8,6 +7,7 @@ import { useAlunosStore } from '../../stores/alunos'
 import { useMatriculasStore } from '../../stores/matricula'
 import { usePrecarioStore } from '../../stores/precario'
 import { useFinanceiroStore } from '../../stores/financeiro'
+
 const router = useRouter()
 
 const alunosStore = useAlunosStore()
@@ -29,12 +29,17 @@ const obrigacaoSelecionada = ref(null)
 const notificacao = ref('')
 const tipoNotificacao = ref('sucesso')
 const carregando = ref(false)
+const processandoPagamento = ref(false)
+const obrigacaoEmEdicao = ref(null)
+const dataVencimentoEdicao = ref('')
+const guardandoVencimento = ref(false)
 
 const novoPagamento = ref({
   valor: '',
   data: new Date().toISOString().slice(0, 10),
   metodo: 'Numerário',
-  referencia: ''
+  referencia: '',
+  contaFinanceiraId: ''
 })
 
 // FORMATACAO
@@ -50,6 +55,13 @@ const formatarData = data => {
 
   return new Date(`${data}T00:00:00`).toLocaleDateString('pt-PT')
 }
+
+// CONTAS FINANCEIRAS ACTIVAS
+const contasDisponiveis = computed(() =>
+  (financeiroStore.contasFinanceiras || []).filter(conta =>
+    String(conta.estado || '').toUpperCase() === 'ACTIVA'
+  )
+)
 
 // IDENTIFICACAO DOS ALUNOS
 const alunos = computed(() => {
@@ -108,13 +120,11 @@ function procurarPrecoConfirmacao(matricula) {
     return idPrecoCurso === null || idPrecoCurso === undefined
   })
 
-  return Number(
-    precoGeral?.precoConfirmacao || 0
-  )
+  return Number(precoGeral?.precoConfirmacao || 0)
 }
 
 // GERAR OBRIGACOES A PARTIR DAS MATRICULAS
-function sincronizarObrigacoes() {
+async function sincronizarObrigacoes() {
   for (const matricula of matriculasStore.matriculas) {
     const alunoId = matricula.aluno?.id ?? matricula.alunoId
 
@@ -129,11 +139,10 @@ function sincronizarObrigacoes() {
     const anoLectivo = matricula.anoLectivo || ''
     const origemId = matricula.id
 
-    // O preco aplicado fica guardado na propria matricula.
     const precoMatricula = Number(matricula.precoAplicado || 0)
 
     if (precoMatricula > 0) {
-      financeiroStore.adicionarObrigacao({
+      await financeiroStore.adicionarObrigacao({
         alunoId,
         alunoNome: aluno.nomeCompleto || aluno.nome,
         origemId,
@@ -142,17 +151,16 @@ function sincronizarObrigacoes() {
         descricao: `Matrícula ${anoLectivo}`.trim(),
         valorOriginal: precoMatricula,
         desconto: 0,
-        vencimento: matricula.dataMatricula || '',
+        vencimento: '',
         anoLectivo,
         matriculaId: matricula.id
       })
     }
 
-    // A confirmacao vem do precario activo.
     const precoConfirmacao = procurarPrecoConfirmacao(matricula)
 
     if (precoConfirmacao > 0) {
-      financeiroStore.adicionarObrigacao({
+      await financeiroStore.adicionarObrigacao({
         alunoId,
         alunoNome: aluno.nomeCompleto || aluno.nome,
         origemId,
@@ -177,15 +185,29 @@ async function carregarDados() {
     await Promise.all([
       alunosStore.carregarAlunos(),
       matriculasStore.carregarMatriculas(),
-      precarioStore.carregarPrecarios()
+      precarioStore.carregarPrecarios(),
+      financeiroStore.carregarContasFinanceiras()
     ])
 
-    sincronizarObrigacoes()
+    const resultado = await financeiroStore.carregarObrigacoes()
+
+    if (!resultado?.sucesso) {
+      throw new Error(resultado?.mensagem || 'Erro ao carregar obrigações.')
+    }
+
+    const pagamentos = await financeiroStore.carregarPagamentosEscolares()
+
+    if (!pagamentos?.sucesso) {
+      throw new Error(pagamentos?.mensagem || 'Erro ao carregar pagamentos.')
+    }
+
+    await sincronizarObrigacoes()
+
   } catch (erro) {
     console.error('Erro ao carregar pagamentos escolares:', erro)
 
     mostrarNotificacao(
-      'Não foi possível carregar todos os dados escolares.',
+      erro.message || 'Não foi possível carregar os dados escolares.',
       'erro'
     )
   } finally {
@@ -209,13 +231,63 @@ const obterPago = aluno =>
 const obterSaldo = aluno =>
   Math.max(obterDevido(aluno) - obterPago(aluno), 0)
 
+const obterEstado = obrigacao => financeiroStore.obterEstadoObrigacao(obrigacao)
+
 const obterSituacao = aluno => {
+  const obrigacoesEmDivida = aluno.obrigacoes.filter(item =>
+    Number(item.pago || 0) < Number(item.devido || 0)
+  )
+
+  if (obrigacoesEmDivida.some(item =>
+    ['Vencido', 'Parcial vencido'].includes(obterEstado(item))
+  )) return 'Vencido'
+
   const devido = obterDevido(aluno)
   const pago = obterPago(aluno)
 
   if (devido === 0 || pago === 0) return 'Pendente'
   if (pago < devido) return 'Parcial'
   return 'Pago'
+}
+
+const classeEstado = estado => estado.toLowerCase().replaceAll(' ', '-')
+
+function iniciarEdicaoVencimento(obrigacao) {
+  obrigacaoEmEdicao.value = obrigacao.id
+  dataVencimentoEdicao.value = obrigacao.dataVencimento || obrigacao.vencimento || ''
+}
+
+function cancelarEdicaoVencimento() {
+  obrigacaoEmEdicao.value = null
+  dataVencimentoEdicao.value = ''
+}
+
+async function guardarVencimento(obrigacao) {
+  if (!dataVencimentoEdicao.value) {
+    mostrarNotificacao('Seleccione a data limite desta obrigação.', 'erro')
+    return
+  }
+
+  guardandoVencimento.value = true
+  try {
+    const resultado = await financeiroStore.atualizarObrigacao(
+      obrigacao.id,
+      { vencimento: dataVencimentoEdicao.value }
+    )
+
+    if (!resultado?.sucesso) {
+      mostrarNotificacao(resultado?.mensagem || 'Não foi possível actualizar o prazo.', 'erro')
+      return
+    }
+
+    cancelarEdicaoVencimento()
+    mostrarNotificacao('Prazo da obrigação actualizado com sucesso.')
+  } catch (erro) {
+    console.error('Erro ao actualizar prazo:', erro)
+    mostrarNotificacao(erro.message || 'Erro ao actualizar o prazo.', 'erro')
+  } finally {
+    guardandoVencimento.value = false
+  }
 }
 
 const totalDevido = computed(() =>
@@ -313,7 +385,6 @@ const fecharFicha = () => {
   obrigacaoSelecionada.value = null
 }
 
-// PAGAMENTO
 const abrirPagamento = obrigacao => {
   obrigacaoSelecionada.value = obrigacao
 
@@ -321,25 +392,32 @@ const abrirPagamento = obrigacao => {
     valor: '',
     data: new Date().toISOString().slice(0, 10),
     metodo: 'Numerário',
-    referencia: ''
+    referencia: '',
+    contaFinanceiraId: ''
   }
 
   mostrarPagamento.value = true
 }
 
 const cancelarPagamento = () => {
+  if (processandoPagamento.value) return
+
   mostrarPagamento.value = false
   obrigacaoSelecionada.value = null
 }
 
-const confirmarPagamento = () => {
+// REGISTAR PAGAMENTO ESCOLAR
+const confirmarPagamento = async () => {
+  if (processandoPagamento.value) return
+
   if (!obrigacaoSelecionada.value || !alunoSelecionado.value) {
     return
   }
 
   const valor = Number(novoPagamento.value.valor)
 
-  const saldo = Number(obrigacaoSelecionada.value.devido) -
+  const saldo =
+    Number(obrigacaoSelecionada.value.devido) -
     Number(obrigacaoSelecionada.value.pago)
 
   if (!Number.isFinite(valor) || valor <= 0) {
@@ -363,42 +441,81 @@ const confirmarPagamento = () => {
     return
   }
 
-  const resultado = financeiroStore.registarPagamentoEscolar({
-    obrigacaoId: obrigacaoSelecionada.value.id,
-    valor,
-    data: novoPagamento.value.data,
-    metodo: novoPagamento.value.metodo,
-    referencia: novoPagamento.value.referencia
-  })
-
-  if (!resultado.sucesso) {
-    mostrarNotificacao(resultado.mensagem, 'erro')
+  if (!novoPagamento.value.contaFinanceiraId) {
+    mostrarNotificacao(
+      'Seleccione a conta financeira de destino.',
+      'erro'
+    )
     return
   }
 
-  // Actualizar a referencia da ficha para reflectir os dados recentes.
-  const alunoAtualizado = alunos.value.find(
-    aluno => Number(aluno.id) === Number(alunoSelecionado.value.id)
+  const contaSelecionada = contasDisponiveis.value.find(
+    conta =>
+      Number(conta.id) === Number(novoPagamento.value.contaFinanceiraId)
   )
 
-  if (alunoAtualizado) {
-    alunoSelecionado.value = alunoAtualizado
+  if (!contaSelecionada) {
+    mostrarNotificacao(
+      'A conta financeira seleccionada não está activa.',
+      'erro'
+    )
+    return
   }
 
-  mostrarPagamento.value = false
-  obrigacaoSelecionada.value = null
+  processandoPagamento.value = true
 
-  mostrarNotificacao(resultado.mensagem)
+  try {
+    const resultado = await financeiroStore.registarPagamentoEscolar({
+      obrigacaoId: obrigacaoSelecionada.value.id,
+      valor,
+      data: novoPagamento.value.data,
+      metodo: novoPagamento.value.metodo,
+      referencia: novoPagamento.value.referencia,
+      contaFinanceiraId: Number(novoPagamento.value.contaFinanceiraId)
+    })
+
+    if (!resultado?.sucesso) {
+      mostrarNotificacao(
+        resultado?.mensagem || 'Não foi possível registar o pagamento.',
+        'erro'
+      )
+      return
+    }
+
+    const alunoAtualizado = alunos.value.find(
+      aluno => Number(aluno.id) === Number(alunoSelecionado.value.id)
+    )
+
+    if (alunoAtualizado) {
+      alunoSelecionado.value = alunoAtualizado
+    }
+
+    mostrarPagamento.value = false
+    obrigacaoSelecionada.value = null
+
+    mostrarNotificacao(
+      resultado.mensagem || 'Pagamento registado com sucesso.'
+    )
+
+  } catch (erro) {
+    console.error('Erro ao registar pagamento escolar:', erro)
+
+    mostrarNotificacao(
+      erro.message || 'Erro ao registar o pagamento escolar.',
+      'erro'
+    )
+  } finally {
+    processandoPagamento.value = false
+  }
 }
 
-// FILTROS
+// LIMPAR FILTROS
 const limparFiltros = () => {
   pesquisa.value = ''
   classeSelecionada.value = 'Todas'
   situacaoSelecionada.value = 'Todas'
 }
 </script>
-
 
 <template>
   <div class="pagamentos-page">
@@ -431,7 +548,6 @@ const limparFiltros = () => {
 
     <!-- RESUMO -->
     <section class="resumo">
-
       <div class="card-resumo">
         <div class="card-icone azul">📋</div>
         <div>
@@ -467,12 +583,10 @@ const limparFiltros = () => {
           <small>Com pagamentos pendentes</small>
         </div>
       </div>
-
     </section>
 
     <!-- LISTAGEM -->
     <section class="painel">
-
       <div class="painel-topo">
         <div>
           <h2>Controlo financeiro dos alunos</h2>
@@ -486,7 +600,6 @@ const limparFiltros = () => {
 
       <!-- FILTROS -->
       <div class="filtros">
-
         <div class="campo-pesquisa">
           <span>⌕</span>
           <input
@@ -511,13 +624,13 @@ const limparFiltros = () => {
           <option value="Todas">Todas as situações</option>
           <option value="Pago">Pago</option>
           <option value="Parcial">Parcial</option>
+          <option value="Vencido">Vencido</option>
           <option value="Pendente">Pendente</option>
         </select>
 
         <button class="limpar" @click="limparFiltros">
           Limpar
         </button>
-
       </div>
 
       <!-- TABELA -->
@@ -548,9 +661,7 @@ const limparFiltros = () => {
               </td>
 
               <td>{{ aluno.processo }}</td>
-
               <td>{{ aluno.classe }} / {{ aluno.turma }}</td>
-
               <td>{{ formatarValor(obterDevido(aluno)) }}</td>
 
               <td class="verde">
@@ -585,7 +696,6 @@ const limparFiltros = () => {
           </tbody>
         </table>
       </div>
-
     </section>
 
     <!-- MODAL DA FICHA FINANCEIRA -->
@@ -623,7 +733,6 @@ const limparFiltros = () => {
 
         <!-- RESUMO DO ALUNO -->
         <div class="aluno-resumo">
-
           <div>
             <span>Total devido</span>
             <strong>{{ formatarValor(obterDevido(alunoSelecionado)) }}</strong>
@@ -642,7 +751,6 @@ const limparFiltros = () => {
               {{ formatarValor(obterSaldo(alunoSelecionado)) }}
             </strong>
           </div>
-
         </div>
 
         <!-- OBRIGAÇÕES -->
@@ -659,30 +767,14 @@ const limparFiltros = () => {
             :key="obrigacao.id"
             class="obrigacao-card"
           >
-
             <div class="obrigacao-info">
               <div>
                 <h4>{{ obrigacao.descricao }}</h4>
                 <span>{{ obrigacao.categoria }}</span>
               </div>
 
-              <span
-                class="estado"
-                :class="(
-                  obrigacao.pago === 0
-                    ? 'pendente'
-                    : obrigacao.pago < obrigacao.devido
-                      ? 'parcial'
-                      : 'pago'
-                )"
-              >
-                {{
-                  obrigacao.pago === 0
-                    ? 'Pendente'
-                    : obrigacao.pago < obrigacao.devido
-                      ? 'Parcial'
-                      : 'Pago'
-                }}
+              <span class="estado" :class="classeEstado(obterEstado(obrigacao))">
+                {{ obterEstado(obrigacao) }}
               </span>
             </div>
 
@@ -718,11 +810,41 @@ const limparFiltros = () => {
               ></div>
             </div>
 
-            <div class="obrigacao-rodape">
-              <small>
-                Vencimento: {{ formatarData(obrigacao.vencimento) }}
-              </small>
+            <div class="prazo-obrigacao">
+              <div>
+                <small>Prazo de pagamento</small>
+                <strong>{{ formatarData(obrigacao.dataVencimento || obrigacao.vencimento) === '—' ? 'Sem prazo definido' : formatarData(obrigacao.dataVencimento || obrigacao.vencimento) }}</strong>
+                <small
+                  v-if="financeiroStore.obterDiasEmAtraso(obrigacao) > 0"
+                  class="aviso-atraso"
+                >
+                  Em atraso há {{ financeiroStore.obterDiasEmAtraso(obrigacao) }} dia(s)
+                </small>
+              </div>
 
+              <button
+                class="btn-prazo"
+                @click="iniciarEdicaoVencimento(obrigacao)"
+              >
+                {{ obrigacao.dataVencimento || obrigacao.vencimento ? 'Alterar prazo' : 'Definir prazo' }}
+              </button>
+            </div>
+
+            <div v-if="obrigacaoEmEdicao === obrigacao.id" class="editar-prazo">
+              <div class="campo">
+                <label>Data limite de pagamento *</label>
+                <input v-model="dataVencimentoEdicao" type="date" required />
+              </div>
+              <div class="form-accoes">
+                <button type="button" class="btn-cancelar" @click="cancelarEdicaoVencimento" :disabled="guardandoVencimento">Cancelar</button>
+                <button type="button" class="btn-confirmar" @click="guardarVencimento(obrigacao)" :disabled="guardandoVencimento">
+                  {{ guardandoVencimento ? 'A guardar...' : 'Guardar prazo' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="obrigacao-rodape">
+              <small>Saldo: {{ formatarValor(Math.max(obrigacao.devido - obrigacao.pago, 0)) }}</small>
               <button
                 v-if="obrigacao.pago < obrigacao.devido"
                 class="btn-pagar"
@@ -731,13 +853,11 @@ const limparFiltros = () => {
                 + Registar pagamento
               </button>
             </div>
-
           </div>
         </section>
 
         <!-- HISTÓRICO -->
         <section class="historico">
-
           <div class="secao-titulo">
             <div>
               <h3>Histórico de pagamentos</h3>
@@ -781,7 +901,6 @@ const limparFiltros = () => {
               </tbody>
             </table>
           </div>
-
         </section>
 
         <!-- FORMULÁRIO DE PAGAMENTO -->
@@ -793,7 +912,13 @@ const limparFiltros = () => {
               <p>{{ obrigacaoSelecionada?.descricao }}</p>
             </div>
 
-            <button class="fechar" @click="cancelarPagamento">×</button>
+            <button
+              class="fechar"
+              @click="cancelarPagamento"
+              :disabled="processandoPagamento"
+            >
+              ×
+            </button>
           </div>
 
           <div class="saldo-aviso">
@@ -809,7 +934,6 @@ const limparFiltros = () => {
           </div>
 
           <form @submit.prevent="confirmarPagamento">
-
             <div class="form-grid">
 
               <div class="campo">
@@ -847,6 +971,35 @@ const limparFiltros = () => {
               </div>
 
               <div class="campo">
+                <label>Conta financeira de destino *</label>
+
+                <select
+                  v-model="novoPagamento.contaFinanceiraId"
+                  required
+                >
+                  <option value="" disabled>
+                    Seleccione a conta de destino
+                  </option>
+
+                  <option
+                    v-for="conta in contasDisponiveis"
+                    :key="conta.id"
+                    :value="String(conta.id)"
+                  >
+                    {{ conta.nome }} — Saldo:
+                    {{ formatarValor(conta.saldoActual) }}
+                  </option>
+                </select>
+
+                <small
+                  v-if="contasDisponiveis.length === 0"
+                  class="aviso-conta"
+                >
+                  Não existem contas financeiras activas.
+                </small>
+              </div>
+
+              <div class="campo">
                 <label>Referência</label>
                 <input
                   v-model="novoPagamento.referencia"
@@ -862,15 +1015,23 @@ const limparFiltros = () => {
                 type="button"
                 class="btn-cancelar"
                 @click="cancelarPagamento"
+                :disabled="processandoPagamento"
               >
                 Cancelar
               </button>
 
-              <button type="submit" class="btn-confirmar">
-                Confirmar pagamento
+              <button
+                type="submit"
+                class="btn-confirmar"
+                :disabled="processandoPagamento || contasDisponiveis.length === 0"
+              >
+                {{
+                  processandoPagamento
+                    ? 'A registar pagamento...'
+                    : 'Confirmar pagamento'
+                }}
               </button>
             </div>
-
           </form>
         </section>
 
@@ -1188,7 +1349,6 @@ td {
 }
 
 /* MODAL */
-
 .modal-fundo {
   position: fixed;
   inset: 0;
@@ -1239,6 +1399,11 @@ td {
   font-size: 20px;
   cursor: pointer;
   color: #687991;
+}
+
+.fechar:disabled {
+  opacity: .5;
+  cursor: not-allowed;
 }
 
 .identificacao {
@@ -1370,6 +1535,65 @@ td {
   cursor: pointer;
 }
 
+
+.prazo-obrigacao {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin: 10px 0 12px;
+  background: #f7f9fc;
+  border-radius: 8px;
+}
+
+.prazo-obrigacao small,
+.prazo-obrigacao strong {
+  display: block;
+}
+
+.prazo-obrigacao small {
+  color: #8995a8;
+  font-size: 10px;
+  margin-bottom: 4px;
+}
+
+.prazo-obrigacao strong {
+  color: #263b5b;
+  font-size: 12px;
+}
+
+.prazo-obrigacao .aviso-atraso {
+  color: #dc4d4d;
+  margin-top: 5px;
+  font-weight: 600;
+}
+
+.btn-prazo {
+  border: 1px solid #dce5f8;
+  background: white;
+  color: #315cbb;
+  padding: 8px 11px;
+  border-radius: 6px;
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.editar-prazo {
+  padding: 13px;
+  margin-bottom: 12px;
+  border: 1px solid #dce5f8;
+  border-radius: 8px;
+  background: #f9fbff;
+}
+
+.estado.vencido,
+.estado.parcial-vencido {
+  color: #c0392b;
+  background: #ffe5e1;
+}
+
 .historico {
   margin-top: 27px;
 }
@@ -1388,7 +1612,6 @@ td {
 }
 
 /* FORMULÁRIO */
-
 .pagamento-form {
   margin-top: 25px;
   padding: 20px;
@@ -1454,6 +1677,13 @@ td {
   border-color: #315cbb;
 }
 
+.aviso-conta {
+  display: block;
+  color: #dc4d4d;
+  font-size: 10px;
+  margin-top: 6px;
+}
+
 .form-accoes {
   display: flex;
   justify-content: flex-end;
@@ -1480,8 +1710,13 @@ td {
   color: white;
 }
 
-/* NOTIFICAÇÕES */
+.btn-confirmar:disabled,
+.btn-cancelar:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
 
+/* NOTIFICAÇÕES */
 .notificacao {
   position: fixed;
   top: 22px;
@@ -1525,7 +1760,6 @@ td {
 }
 
 /* RESPONSIVIDADE */
-
 @media(max-width: 1100px) {
   .resumo {
     grid-template-columns: repeat(2, 1fr);

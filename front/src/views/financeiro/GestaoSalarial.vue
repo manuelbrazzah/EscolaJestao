@@ -2,7 +2,7 @@
 
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTrabalhadoresStore } from '../../stores/trabalhadores'
 import { useFinanceiroStore } from '../../stores/financeiro'
@@ -88,6 +88,33 @@ const trabalhadores = computed(() => {
     subsidios: Number(t.subsidios || 0),
     descontos: Number(t.descontos || 0)
   }))
+})
+
+// =====================================================
+// CONTAS FINANCEIRAS DA ESCOLA
+// =====================================================
+
+const contasDisponiveis = computed(() => {
+  return (financeiroStore.contasFinanceiras || []).filter(conta => {
+    return String(conta.estado || 'ACTIVA').toUpperCase() === 'ACTIVA'
+  })
+})
+
+const carregarContasFinanceiras = async () => {
+  try {
+    await financeiroStore.carregarContasFinanceiras()
+  } catch (erro) {
+    console.error('Erro ao carregar contas financeiras:', erro)
+
+    mostrarNotificacao(
+      'Não foi possível carregar as contas financeiras.',
+      'erro'
+    )
+  }
+}
+
+onMounted(async () => {
+  await carregarContasFinanceiras()
 })
 
 // =====================================================
@@ -223,8 +250,8 @@ const funcionariosFiltrados = computed(() => {
   return funcionariosDaFolha.value.filter(funcionario => {
     const correspondePesquisa =
       !termo ||
-      funcionario.nome.toLowerCase().includes(termo) ||
-      funcionario.numero.toLowerCase().includes(termo)
+      String(funcionario.nome || '').toLowerCase().includes(termo) ||
+      String(funcionario.numero || '').toLowerCase().includes(termo)
 
     const situacao = situacaoFuncionario(funcionario)
 
@@ -352,11 +379,13 @@ const fecharDetalhes = () => {
 
 const mostrarModalPagamento = ref(false)
 const funcionarioPagamento = ref(null)
+const carregandoPagamento = ref(false)
 
 const pagamento = ref({
   valor: 0,
   data: obterDataHoje(),
   metodo: 'Transferência bancária',
+  contaFinanceiraId: '',
   referencia: '',
   observacao: ''
 })
@@ -368,6 +397,7 @@ const abrirPagamento = funcionario => {
     valor: saldoFuncionario(funcionario),
     data: obterDataHoje(),
     metodo: 'Transferência bancária',
+    contaFinanceiraId: '',
     referencia: '',
     observacao: ''
   }
@@ -376,17 +406,20 @@ const abrirPagamento = funcionario => {
 }
 
 const fecharPagamento = () => {
+  if (carregandoPagamento.value) return
+
   mostrarModalPagamento.value = false
   funcionarioPagamento.value = null
 }
 
-const registarPagamento = () => {
+const registarPagamento = async () => {
   const funcionario = funcionarioPagamento.value
 
-  if (!funcionario) return
+  if (!funcionario || carregandoPagamento.value) return
 
   const valor = Number(pagamento.value.valor)
   const saldo = saldoFuncionario(funcionario)
+  const contaFinanceiraId = Number(pagamento.value.contaFinanceiraId)
 
   if (!Number.isFinite(valor) || valor <= 0) {
     mostrarNotificacao('Introduza um valor de pagamento válido.', 'erro')
@@ -419,6 +452,26 @@ const registarPagamento = () => {
     return
   }
 
+  if (!contaFinanceiraId || !Number.isFinite(contaFinanceiraId)) {
+    mostrarNotificacao(
+      'Seleccione a conta financeira de origem.',
+      'erro'
+    )
+    return
+  }
+
+  const contaSelecionada = contasDisponiveis.value.find(
+    conta => Number(conta.id) === contaFinanceiraId
+  )
+
+  if (!contaSelecionada) {
+    mostrarNotificacao(
+      'A conta financeira seleccionada não está activa ou disponível.',
+      'erro'
+    )
+    return
+  }
+
   const pagamentoId = `SAL-${Date.now()}-${Math.random()
     .toString(36)
     .slice(2, 8)}`
@@ -428,47 +481,75 @@ const registarPagamento = () => {
     data: pagamento.value.data,
     metodo: pagamento.value.metodo,
     valor,
+    contaFinanceiraId,
+    contaFinanceiraNome: contaSelecionada.nome,
     referencia: pagamento.value.referencia.trim() || pagamentoId,
     observacao: pagamento.value.observacao.trim()
   }
 
-  // Registar primeiro a saída financeira.
-  const resultadoFinanceiro = financeiroStore.registarSaida({
-    id: `SAI-${pagamentoId}`,
-    origem: 'gestao-salarial',
-    origemPagamentoId: pagamentoId,
-    categoria: 'Salários',
-    descricao: `Pagamento salarial - ${funcionario.nome}`,
-    valor,
-    data: pagamento.value.data,
-    metodo: pagamento.value.metodo,
-    referencia: novoPagamento.referencia,
-    tipoAssociacao: 'trabalhador',
-    trabalhadorId: funcionario.trabalhadorId,
-    trabalhadorIds: [funcionario.trabalhadorId],
-    associacao: funcionario.nome,
-    periodo: periodoSelecionado.value,
-    observacoes: pagamento.value.observacao || ''
-  })
+  carregandoPagamento.value = true
 
-  if (!resultadoFinanceiro.sucesso) {
-    mostrarNotificacao(resultadoFinanceiro.mensagem, 'erro')
-    return
+  try {
+    // Registar primeiro a saída financeira da escola.
+    const resultadoFinanceiro = await financeiroStore.registarSaida({
+      id: `SAI-${pagamentoId}`,
+      origem: 'gestao-salarial',
+      origemPagamentoId: pagamentoId,
+      categoria: 'Salários',
+      descricao: `Pagamento salarial - ${funcionario.nome}`,
+      valor,
+      data: pagamento.value.data,
+      metodo: pagamento.value.metodo,
+      metodoPagamento: pagamento.value.metodo,
+      referencia: novoPagamento.referencia,
+      tipo: 'SAIDA',
+      tipoAssociacao: 'trabalhador',
+      trabalhadorId: funcionario.trabalhadorId,
+      trabalhadorIds: [funcionario.trabalhadorId],
+      associacao: funcionario.nome,
+      contaFinanceiraId,
+      periodo: periodoSelecionado.value,
+      observacoes: pagamento.value.observacao.trim()
+    })
+
+    if (!resultadoFinanceiro || resultadoFinanceiro.sucesso === false) {
+      mostrarNotificacao(
+        resultadoFinanceiro?.mensagem ||
+        'Não foi possível registar a saída financeira.',
+        'erro'
+      )
+      return
+    }
+
+    // Só actualizar o histórico salarial depois da saída ser registada.
+    if (!Array.isArray(funcionario.pagamentos)) {
+      funcionario.pagamentos = []
+    }
+
+    funcionario.pagamentos.push(novoPagamento)
+
+    guardarFolhas()
+
+    mostrarNotificacao(
+      'Pagamento salarial registado e associado às saídas financeiras!'
+    )
+
+    mostrarModalPagamento.value = false
+    funcionarioPagamento.value = null
+
+  } catch (erro) {
+    console.error('Erro ao registar pagamento salarial:', erro)
+
+    mostrarNotificacao(
+      erro.response?.data?.message ||
+      erro.response?.data?.mensagem ||
+      erro.message ||
+      'Ocorreu um erro ao registar o pagamento salarial.',
+      'erro'
+    )
+  } finally {
+    carregandoPagamento.value = false
   }
-
-  // Só actualizar o histórico salarial depois da saída ser registada.
-  if (!Array.isArray(funcionario.pagamentos)) {
-    funcionario.pagamentos = []
-  }
-
-  funcionario.pagamentos.push(novoPagamento)
-  guardarFolhas()
-
-  mostrarNotificacao(
-    'Pagamento salarial registado e associado às saídas financeiras!'
-  )
-
-  fecharPagamento()
 }
 
 // =====================================================
@@ -1192,110 +1273,150 @@ const totalSalariosConfigurados = computed(() => {
     </div>
 
     <!-- MODAL PAGAMENTO -->
-    <div
-      v-if="mostrarModalPagamento && funcionarioPagamento"
-      class="modal-fundo"
-      @click.self="fecharPagamento"
-    >
-      <div class="modal modal-pagamento">
-        <div class="modal-cabecalho">
-          <div>
-            <span class="etiqueta">PROCESSAMENTO FINANCEIRO</span>
-            <h2>Registar pagamento</h2>
-            <p>{{ funcionarioPagamento.nome }} · {{ nomePeriodo }}</p>
-          </div>
+    <!-- MODAL PAGAMENTO -->
+<div
+  v-if="mostrarModalPagamento && funcionarioPagamento"
+  class="modal-fundo"
+  @click.self="fecharPagamento"
+>
+  <div class="modal modal-pagamento">
+    <div class="modal-cabecalho">
+      <div>
+        <span class="etiqueta">PROCESSAMENTO FINANCEIRO</span>
+        <h2>Registar pagamento</h2>
+        <p>{{ funcionarioPagamento.nome }} · {{ nomePeriodo }}</p>
+      </div>
 
-          <button class="fechar" @click="fecharPagamento">×</button>
-        </div>
+      <button
+        class="fechar"
+        :disabled="carregandoPagamento"
+        @click="fecharPagamento"
+      >
+        ×
+      </button>
+    </div>
 
-        <div class="saldo-pagamento">
-          <div>
-            <span>Salário líquido</span>
-            <strong>{{ formatarMoeda(funcionarioPagamento.liquido) }}</strong>
-          </div>
+    <div class="saldo-pagamento">
+      <div>
+        <span>Salário líquido</span>
+        <strong>{{ formatarMoeda(funcionarioPagamento.liquido) }}</strong>
+      </div>
 
-          <div>
-            <span>Já pago</span>
-            <strong class="valor-verde">
-              {{ formatarMoeda(valorPagoFuncionario(funcionarioPagamento)) }}
-            </strong>
-          </div>
+      <div>
+        <span>Já pago</span>
+        <strong class="valor-verde">
+          {{ formatarMoeda(valorPagoFuncionario(funcionarioPagamento)) }}
+        </strong>
+      </div>
 
-          <div class="saldo-destaque">
-            <span>Saldo disponível para pagamento</span>
-            <strong>{{ formatarMoeda(saldoFuncionario(funcionarioPagamento)) }}</strong>
-          </div>
-        </div>
-
-        <div class="formulario-modal">
-          <div class="campo">
-            <label>Valor a pagar (Kz) *</label>
-            <input
-              v-model.number="pagamento.valor"
-              type="number"
-              min="1"
-              :max="saldoFuncionario(funcionarioPagamento)"
-              placeholder="Introduza o valor"
-            />
-
-            <button
-              class="btn-pagar-total"
-              type="button"
-              @click="pagamento.valor = saldoFuncionario(funcionarioPagamento)"
-            >
-              Pagar saldo total
-            </button>
-          </div>
-
-          <div class="campo">
-            <label>Data do pagamento *</label>
-            <input
-              v-model="pagamento.data"
-              type="date"
-              :max="new Date().toISOString().slice(0, 10)"
-            />
-          </div>
-
-          <div class="campo">
-            <label>Método de pagamento *</label>
-            <select v-model="pagamento.metodo">
-              <option>Transferência bancária</option>
-              <option>Numerário</option>
-              <option>Multicaixa Express</option>
-              <option>Depósito bancário</option>
-              <option>Cheque</option>
-            </select>
-          </div>
-
-          <div class="campo">
-            <label>Referência</label>
-            <input
-              v-model="pagamento.referencia"
-              placeholder="Número do comprovativo"
-            />
-          </div>
-
-          <div class="campo campo-completo">
-            <label>Observações</label>
-            <textarea
-              v-model="pagamento.observacao"
-              rows="3"
-              placeholder="Observações adicionais..."
-            ></textarea>
-          </div>
-        </div>
-
-        <div class="modal-accoes">
-          <button class="btn-secundario" @click="fecharPagamento">
-            Cancelar
-          </button>
-
-          <button class="btn-principal" @click="registarPagamento">
-            Confirmar pagamento
-          </button>
-        </div>
+      <div class="saldo-destaque">
+        <span>Saldo disponível para pagamento</span>
+        <strong>{{ formatarMoeda(saldoFuncionario(funcionarioPagamento)) }}</strong>
       </div>
     </div>
+
+    <div class="formulario-modal">
+      <div class="campo">
+        <label>Valor a pagar (Kz) *</label>
+        <input
+          v-model.number="pagamento.valor"
+          type="number"
+          min="1"
+          :max="saldoFuncionario(funcionarioPagamento)"
+          placeholder="Introduza o valor"
+        />
+
+        <button
+          class="btn-pagar-total"
+          type="button"
+          @click="pagamento.valor = saldoFuncionario(funcionarioPagamento)"
+        >
+          Pagar saldo total
+        </button>
+      </div>
+
+      <div class="campo">
+        <label>Data do pagamento *</label>
+        <input
+          v-model="pagamento.data"
+          type="date"
+          :max="obterDataHoje()"
+        />
+      </div>
+
+      <div class="campo">
+        <label>Método de pagamento *</label>
+        <select v-model="pagamento.metodo">
+          <option>Transferência bancária</option>
+          <option>Numerário</option>
+          <option>Multicaixa Express</option>
+          <option>Depósito bancário</option>
+          <option>Cheque</option>
+        </select>
+      </div>
+
+      <div class="campo">
+        <label>Conta financeira de origem *</label>
+        <select v-model.number="pagamento.contaFinanceiraId">
+          <option value="" disabled>
+            Seleccione a conta da escola
+          </option>
+
+          <option
+            v-for="conta in contasDisponiveis"
+            :key="conta.id"
+            :value="Number(conta.id)"
+          >
+            {{ conta.nome }} — Saldo:
+            {{ formatarMoeda(conta.saldoActual) }}
+          </option>
+        </select>
+
+        <small
+          v-if="!contasDisponiveis.length"
+          style="color: #ce5656"
+        >
+          Não existem contas financeiras activas disponíveis.
+        </small>
+      </div>
+
+      <div class="campo">
+        <label>Referência</label>
+        <input
+          v-model="pagamento.referencia"
+          placeholder="Número do comprovativo"
+        />
+      </div>
+
+      <div class="campo campo-completo">
+        <label>Observações</label>
+        <textarea
+          v-model="pagamento.observacao"
+          rows="3"
+          placeholder="Observações adicionais..."
+        ></textarea>
+      </div>
+    </div>
+
+    <div class="modal-accoes">
+      <button
+        class="btn-secundario"
+        :disabled="carregandoPagamento"
+        @click="fecharPagamento"
+      >
+        Cancelar
+      </button>
+
+      <button
+        class="btn-principal"
+        :disabled="carregandoPagamento || !contasDisponiveis.length"
+        @click="registarPagamento"
+      >
+        {{ carregandoPagamento ? 'A registar pagamento...' : 'Confirmar pagamento' }}
+      </button>
+    </div>
+  </div>
+</div>
 
     <!-- MODAL CONFIGURACAO -->
     <div
@@ -2734,5 +2855,12 @@ tbody tr:hover {
   .progresso-valores {
     flex-direction: column;
   }
+}
+
+.btn-principal:disabled,
+.btn-secundario:disabled,
+.fechar:disabled {
+  opacity: .6;
+  cursor: not-allowed;
 }
 </style>
